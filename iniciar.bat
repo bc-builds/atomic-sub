@@ -1,29 +1,31 @@
 @echo off
-rem Windows: doble clic. La primera vez instala lo que falta y tarda unos minutos.
+rem Windows: doble clic. La primera vez baja lo que falta (su propio Python incluido) y tarda unos minutos.
 cd /d "%~dp0"
-if exist .venv\Scripts\python.exe goto mirar
-where py >nul 2>&1 && py -3 -m venv .venv
-if not exist .venv\Scripts\python.exe python -m venv .venv
-if not exist .venv\Scripts\python.exe goto sinpython
+set PYTHONNOUSERSITE=1
+set PY=.python\tools\python.exe
+if exist .python\listo.txt goto mirar
+echo Preparando Python. Solo pasa la primera vez...
+if not exist .python mkdir .python
+"%SystemRoot%\System32\curl.exe" -fsSL --retry 3 -o .python\python.zip https://www.nuget.org/api/v2/package/python/3.13.17 || goto mal
+"%SystemRoot%\System32\tar.exe" -xf .python\python.zip -C .python || goto mal
+%PY% -m ensurepip --upgrade >nul || goto mal
+del .python\python.zip
+echo 3.13.17> .python\listo.txt
 :mirar
-fc requirements.txt .venv\instalado.txt >nul 2>&1 && goto grafica
+fc requirements.txt .python\instalado.txt >nul 2>&1 && goto grafica
 echo Instalando lo que falta. Solo pasa la primera vez...
-.venv\Scripts\python -m pip install --disable-pip-version-check -r requirements.txt || goto mal
-copy /y requirements.txt .venv\instalado.txt >nul
+%PY% -m pip install --disable-pip-version-check --no-warn-script-location -r requirements.txt || goto mal
+copy /y requirements.txt .python\instalado.txt >nul
 :grafica
-if exist .venv\nvidia.txt goto abrir
+if exist .python\nvidia.txt goto abrir
 where nvidia-smi >nul 2>&1 || goto abrir
 echo Tienes una grafica NVIDIA: bajo lo necesario para usarla, algo mas de 1 GB...
-.venv\Scripts\python -m pip install --disable-pip-version-check -r requisitos-nvidia.txt && copy /y requisitos-nvidia.txt .venv\nvidia.txt >nul
+%PY% -m pip install --disable-pip-version-check --no-warn-script-location -r requisitos-nvidia.txt && copy /y requisitos-nvidia.txt .python\nvidia.txt >nul
 :abrir
 rem Todo en una linea: al actualizarse cambia este mismo archivo y no hay que volver a leerlo
-.venv\Scripts\python app.py %* & if errorlevel 1 (pause & exit /b 1) else (exit /b 0)
-:sinpython
-echo Falta Python. Bajalo de https://www.python.org/downloads/ y marca "Add python.exe to PATH".
-pause
-exit /b 1
+%PY% app.py %* & if errorlevel 1 (pause & exit /b 1) else (exit /b 0)
 :mal
-if exist .venv\instalado.txt goto grafica
+if exist .python\instalado.txt goto grafica
 echo No he podido instalarlo. Mira la conexion y vuelve a abrirme.
 pause
 exit /b 1

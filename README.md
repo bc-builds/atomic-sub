@@ -10,10 +10,10 @@ Funciona en tu ordenador, sin cuentas ni anuncios, y la película no sale de él
 
 Descarga `Atomic-Sub-….zip` de la última versión en [Releases](https://github.com/bc-builds/atomic-sub/releases/latest) y descomprímelo donde quieras.
 
-Necesitas Python 3.10 o más nuevo. La primera vez tarda porque instala lo que falta (ffmpeg incluido).
+- **Windows:** doble clic en `iniciar.bat`. No hace falta tener nada instalado: lo trae él.
+- **Mac / Linux:** `./iniciar.sh`, con Python 3.10 a 3.14.
 
-- **Windows:** doble clic en `iniciar.bat`
-- **Mac / Linux:** `./iniciar.sh`
+La primera vez tarda porque baja lo que falta (ffmpeg incluido).
 
 Se abre en su ventana; si no puede, en el navegador (http://localhost:8775). En el navegador tiene que copiar la película para leerla
 y los subtítulos van a `Descargas/Atomic Sub`.

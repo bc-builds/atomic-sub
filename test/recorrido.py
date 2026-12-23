@@ -57,10 +57,16 @@ if os.name != "nt":
     (app / "iniciar.sh").chmod(0o755)
 ventana = "--ventana" in sys.argv
 orden = [*(["cmd", "/c", ".\\iniciar.bat"] if os.name == "nt" else ["./iniciar.sh"]), "--puerto", str(PUERTO), *([] if ventana else ["--sin-abrir"])]
-subprocess.Popen(orden, cwd=app, stdin=subprocess.DEVNULL, env={**os.environ, "ATOMIC_SUB_VERSIONES": f"http://localhost:{VERSIONES}/ultima.json",
+proceso = subprocess.Popen(orden, cwd=app, stdin=subprocess.DEVNULL, env={**os.environ, "ATOMIC_SUB_VERSIONES": f"http://localhost:{VERSIONES}/ultima.json",
                  "ATOMIC_SUB_DATOS": os.environ.get("ATOMIC_SUB_DATOS") or str(base / "datos"), "ATOMIC_SUB_CARPETA": str(base / "sale")})
 
-mia = esperar("se instala y se abre", lambda: api("/api/estado"), 600)["version"]
+def abrirse():
+    if proceso.poll() is not None:
+        sys.exit(f"MAL: se ha cerrado sin abrirse ({proceso.returncode})")
+    return api("/api/estado")
+
+
+mia = esperar("se instala y se abre", abrirse, 600)["version"]
 if ventana:
     def abierta():
         api("/api/mostrar", b"")
