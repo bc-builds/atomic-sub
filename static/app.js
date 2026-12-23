@@ -1,0 +1,212 @@
+const $ = id => document.getElementById(id);
+const crear = (etiqueta, clase = '', texto = '') => { const e = document.createElement(etiqueta); e.className = clase; e.textContent = texto; return e; };
+const boton = (texto, alPulsar) => { const b = crear('button', 'accion', texto); b.type = 'button'; b.onclick = alPulsar; return b; };
+const NOMBRES = { rapida: 'Rápida', buena: 'Buena', maxima: 'La mejor' };
+let sistema, tanda = [];
+
+async function api(ruta, metodo = 'GET', cuerpo) {
+  let res;
+  const crudo = cuerpo instanceof Blob;
+  try {
+    res = await fetch(ruta, { method: metodo, headers: { 'X-Atomic': 'sub', ...(cuerpo && { 'Content-Type': crudo ? 'application/octet-stream' : 'application/json' }) },
+      body: cuerpo && (crudo ? cuerpo : JSON.stringify(cuerpo)) });
+  } catch { throw Error('La app no responde. ¿Sigue abierta?'); }
+  const datos = res.status === 204 ? null : await res.json().catch(() => null);
+  if (!res.ok) throw Error(datos?.error || 'Algo ha fallado.');
+  return datos;
+}
+function avisar(...textos) {
+  $('aviso').hidden = !textos.length;
+  $('aviso').replaceChildren(...textos.map(t => { const p = crear('p'); p.append(crear('span', '', t)); return p; }));
+}
+const fallar = p => p.catch(e => avisar(e.message));
+const peso = b => b >= 1e9 ? (b / 1e9).toFixed(1).replace('.', ',') + ' GB' : Math.max(1, Math.round(b / 1e6)) + ' MB';
+const dura = s => s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} min` : s >= 60 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`;
+const nombreDe = id => sistema.habla.find(h => h.id === id)?.nombre;
+const recordar = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+const recuerdo = (k, si_no) => { try { return JSON.parse(localStorage.getItem(k)) ?? si_no; } catch { return si_no; } };
+
+// ---- lo que has soltado ----
+function opcion(tipo, nombre, valor, texto, puesta) {
+  const l = crear('label'), i = crear('input');
+  Object.assign(i, { type: tipo, name: nombre, value: valor, defaultChecked: puesta });
+  l.append(i, crear('span', '', texto));
+  return l;
+}
+function grupo(titulo, ...dentro) {
+  const f = crear('fieldset'), o = crear('div', 'opciones');
+  o.append(...dentro);
+  f.append(crear('legend', '', titulo), o);
+  return f;
+}
+function describir(p) {
+  const canales = { 1: 'mono', 2: 'estéreo', 6: '5.1', 8: '7.1' }[p.canales];
+  return [p.idioma ? nombreDe(p.idioma) : `Pista ${p.n + 1}`, p.titulo, canales].filter(Boolean).join(' / ');
+}
+
+function recibir(lista) {
+  const mal = lista.filter(x => x.error).map(x => x.error);
+  avisar(...mal);
+  tanda.push(...lista.filter(x => !x.error));
+  if (tanda.length) pintarFicha();
+}
+
+function pintarFicha() {
+  const uno = tanda.length === 1 ? tanda[0] : null, form = crear('form'), e = crear('div', 'ficha');
+  const dicho = new FormData($('fichas').querySelector('form') ?? undefined);   // lo ya elegido no se pierde al soltar más
+  const antes = k => dicho.get(k);
+  const total = tanda.reduce((s, a) => s + a.duracion, 0), subs = [...new Set(tanda.flatMap(a => a.subs))];
+  form.append(crear('h2', '', uno ? uno.nombre : `${tanda.length} archivos`),
+    crear('p', 'datos', [dura(total), peso(tanda.reduce((s, a) => s + a.bytes, 0)), subs.length && `ya trae subtítulos en ${subs.join(', ').toLowerCase()}`].filter(Boolean).join(' / ')));
+
+  // con varias pistas de audio hay que saber cuál es la original
+  const idiomas = [...new Set(tanda.flatMap(a => a.pistas.map(p => p.idioma)).filter(Boolean))];
+  if (uno ? uno.pistas.length > 1 : tanda.some(a => a.pistas.length > 1) && idiomas.length > 1) {
+    form.append(uno ? grupo('Qué audio escucho', ...uno.pistas.map(p => opcion('radio', 'pista', p.n, describir(p), String(p.n) === (antes('pista') ?? String(uno.elegida)))))
+      : grupo('Qué audio escucho', opcion('radio', 'pista', '', 'El original de cada una', !antes('pista')), ...idiomas.map(i => opcion('radio', 'pista', i, nombreDe(i), antes('pista') === i))));
+  }
+  const habla = crear('select');
+  habla.name = 'habla';
+  habla.ariaLabel = 'Idioma en el que hablan';
+  habla.append(new Option('Lo adivino yo', ''), ...sistema.habla.map(h => new Option(h.nombre, h.id)));
+  habla.value = antes('habla') ?? '';
+  const fh = crear('fieldset');
+  fh.append(crear('legend', '', 'En qué idioma hablan'), habla);
+
+  const idi = dicho.has('calidad') ? dicho.getAll('idiomas') : recuerdo('idiomas', ['es']), cal = antes('calidad') ?? recuerdo('calidad', 'buena');
+  form.append(fh, grupo('Subtítulos en', ...sistema.aTraducir.map(i => opcion('checkbox', 'idiomas', i.id, i.nombre, idi.includes(i.id))),
+    opcion('checkbox', 'idiomas', 'original', 'El que hablen', idi.includes('original'))));
+  const gc = grupo('Calidad', ...sistema.calidades.map(c => opcion('radio', 'calidad', c.id, NOMBRES[c.id], c.id === cal))), nota = crear('p', 'nota');
+  gc.append(nota);
+  const dentro = crear('label', 'marca'), marca = crear('input');
+  Object.assign(marca, { type: 'checkbox', name: 'dentro', defaultChecked: dicho.has('calidad') ? dicho.has('dentro') : recuerdo('dentro', false) });
+  dentro.append(marca, crear('span', '', 'Meterlos dentro de una copia del vídeo (.mkv)'));
+  dentro.hidden = !tanda.some(a => a.video);
+  const dale = crear('button', 'lleno', `Subtitular${uno ? '' : ` los ${tanda.length}`} →`);
+  form.append(gc, dentro, dale);
+
+  const cambia = () => {
+    const d = new FormData(form), c = sistema.calidades.find(x => x.id === d.get('calidad')), ids = d.getAll('idiomas');
+    const baja = (c.bajado ? 0 : c.bytes) + (sistema.traductor.bajado || !ids.some(i => i !== 'original') ? 0 : sistema.traductor.bytes);
+    nota.textContent = [
+      { rapida: 'Para salir del paso: con acentos cerrados o mucho ruido se equivoca más.', buena: 'Casi tan fina como la mejor y mucho más rápida.', maxima: 'La que mejor oye, y la más lenta.' }[c.id],
+      sistema.grafica ? 'Va con tu gráfica.' : 'Sin gráfica NVIDIA va con el procesador: tarda bastante más.',
+      baja && `La primera vez baja ${peso(baja)}.`].filter(Boolean).join(' ');
+    dale.disabled = !ids.length;
+  };
+  form.onchange = cambia;
+  form.onsubmit = async ev => {
+    ev.preventDefault();
+    const d = new FormData(form), idiomas = d.getAll('idiomas'), calidad = d.get('calidad'), van = tanda;
+    recordar('idiomas', idiomas); recordar('calidad', calidad); recordar('dentro', d.has('dentro'));
+    vaciar();
+    avisar();
+    for (const a of van) {
+      const pista = uno ? Number(d.get('pista') ?? a.elegida) : a.pistas.find(p => d.get('pista') && p.idioma === d.get('pista'))?.n ?? a.elegida;
+      await fallar(api('/api/trabajos', 'POST', { archivo: a.id, pista, habla: d.get('habla'), idiomas, calidad, dentro: d.has('dentro') }));
+    }
+    await mirar();
+    $('trabajos').lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+  const fuera = boton('Quitar', vaciar);
+  fuera.classList.add('quitar');
+  const conFoto = tanda.find(a => a.foto);
+  if (conFoto) e.append(trama(conFoto.id)); else e.classList.add('sinfoto');
+  e.append(form, fuera);
+  $('fichas').replaceChildren(e);
+  cambia();
+}
+function vaciar() { tanda = []; $('fichas').replaceChildren(); }
+function trama(id) {
+  const t = crear('div', 'trama'), i = crear('img');
+  i.alt = '';
+  i.src = '/api/foto/' + id;
+  t.append(i);
+  return t;
+}
+
+// ---- casillas ----
+const casillas = new Map();
+function casilla(t) {
+  const e = crear('article', 'casilla');
+  if (t.foto) e.append(trama(t.archivo));
+  const h = crear('h3');
+  h.append(crear('span', 'banda', t.nombre));
+  const dicho = crear('p', 'dicho'), estado = crear('p', 'estado'), linea = crear('i', 'linea');
+  dicho.append(crear('span', 'banda'));
+  estado.append(crear('span', 'banda'));
+  estado.role = 'status';
+  e.append(h, dicho, crear('p', 'pct'), estado, crear('div', 'grupo'), linea);
+  $('trabajos').append(e);
+  return { e, botones: '' };
+}
+function frase(t) {
+  if (t.estado === 'cola') return 'En cola';
+  if (t.estado === 'cancelado') return 'Cancelado';
+  if (t.estado === 'error') return t.error;
+  if (t.estado === 'listo') return `Listo en ${dura(t.segundos)} / hablan en ${t.hablado.toLowerCase()} / ${t.hechos.map(h => h.endsWith('.mkv') ? 'copia .mkv' : h.split('.').slice(-2).join('.')).join(', ')} en «${t.carpeta}»`;
+  const que = { preparando: 'Preparando el sonido…', bajando: 'Bajando el modelo, solo esta vez', escuchando: 'Escuchando', traduciendo: 'Traduciendo', guardando: 'Guardando…' }[t.fase] ?? 'Preparando…';
+  return que + (t.restante ? ` / quedan ${dura(t.restante)}` : '');
+}
+function pintar(t) {
+  if (!casillas.has(t.id)) casillas.set(t.id, casilla(t));
+  const c = casillas.get(t.id), q = s => c.e.querySelector(s), marcha = t.estado === 'marcha';
+  q('.pct').hidden = !marcha || t.porcentaje === null;
+  q('.pct').textContent = Math.floor(t.porcentaje ?? 0) + '%';
+  q('.linea').style.width = (marcha && t.porcentaje || 0) + '%';
+  q('.dicho').hidden = !marcha || !t.texto;
+  q('.dicho span').textContent = t.texto ?? '';
+  c.e.classList.toggle('larga', marcha);
+  const f = frase(t);
+  if (q('.estado span').textContent !== f) q('.estado span').textContent = f;
+  if (c.botones === t.estado) return;   // rehacerlos a cada vuelta se comería los clics
+  c.botones = t.estado;
+  const pide = (que, metodo = 'POST') => () => fallar(api(`/api/trabajos/${t.id}${que}`, metodo).then(mirar));
+  const quitar = boton('Quitar', pide('', 'DELETE'));
+  quitar.title = 'Lo quita de aquí, pero los subtítulos se quedan';
+  q('.grupo').replaceChildren(...(t.estado === 'cola' || marcha ? [boton('Cancelar', pide('/cancelar'))]
+    : t.estado === 'listo' ? [boton('Ver ▶', pide('/ver')), boton('Carpeta', pide('/carpeta')), quitar]
+    : [boton('Reintentar', pide('/reintentar')), quitar]));
+}
+let reloj, activos = false;
+async function mirar() {
+  clearTimeout(reloj);
+  const lista = await api('/api/trabajos').catch(() => null);
+  if (lista) {
+    for (const [id, c] of casillas) if (!lista.some(t => t.id === id)) { c.e.remove(); casillas.delete(id); }
+    lista.forEach(pintar);
+    const ahora = lista.some(t => ['cola', 'marcha'].includes(t.estado));
+    if (activos && !ahora) sistema = await api('/api/estado').catch(() => sistema);   // ya hay modelos bajados
+    activos = ahora;
+  }
+  clearTimeout(reloj);
+  if (activos) reloj = setTimeout(mirar, lista ? 700 : 3000);
+}
+
+// ---- entrar archivos: en su ventana se sabe dónde están; en un navegador hay que copiarlos ----
+async function subir(archivos) {
+  $('elegir').disabled = true;
+  for (const f of archivos) {
+    avisar(`Cargando ${f.name}…`);
+    await api('/api/subir?nombre=' + encodeURIComponent(f.name), 'POST', f).then(a => recibir([a]), e => recibir([{ error: `${f.name}: ${e.message}` }]));
+  }
+  $('elegir').disabled = false;
+}
+$('elegir').onclick = () => {
+  if (!window.pywebview?.api?.elegir) return $('archivos').click();
+  void fallar(window.pywebview.api.elegir().then(recibir));
+};
+$('archivos').onchange = () => { const f = [...$('archivos').files]; $('archivos').value = ''; void subir(f); };
+let encima = 0;
+const soltar = si => { $('soltar').hidden = !si; if (!si) encima = 0; };
+addEventListener('dragenter', e => { if (e.dataTransfer?.types.includes('Files')) { encima++; soltar(true); } });
+addEventListener('dragleave', () => { if (--encima <= 0) soltar(false); });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => {
+  e.preventDefault();
+  soltar(false);
+  if (!window.pywebview) void subir([...e.dataTransfer.files]);   // si no, lo recoge Python, que ve la ruta (app.py, «soltado»)
+});
+
+$('elegir').disabled = true;
+fallar(api('/api/estado').then(s => { sistema = s; $('elegir').disabled = false; return mirar(); }));

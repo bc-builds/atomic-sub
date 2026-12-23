@@ -1,0 +1,7 @@
+faster-whisper>=1.2,<2
+ctranslate2>=4.9,<5
+tokenizers>=0.20
+flask>=3
+waitress>=3
+imageio-ffmpeg>=0.6
+pywebview>=6,<7

@@ -1,0 +1,89 @@
+/* Base del estilo robótico: negro, blanco, mono, recto. Solo dos colores. */
+@font-face { font-family: "JetBrains Mono"; src: url(fonts/JetBrainsMono.ttf); font-weight: 100 800; font-display: swap; }
+:root { --n: #000; --b: #ededed; --c: 120px; --margen: 60px; color-scheme: dark; accent-color: var(--b); scrollbar-color: var(--b) var(--n); }
+* { box-sizing: border-box; border-radius: 0; }
+[hidden] { display: none !important; }
+html { background: var(--n); }
+body { margin: 0; min-height: 100vh; color: var(--b); -webkit-font-smoothing: antialiased;
+  font: 400 15px/1.6 "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  /* una cruz en cada esquina de casilla */
+  background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'><path d='M60 55v10M55 60h10' stroke='%23ededed' shape-rendering='crispEdges'/></svg>")
+    calc(var(--margen) - var(--c) / 2) calc(var(--c) / -2) / var(--c) var(--c); }
+::selection { background: var(--b); color: var(--n); }
+:focus-visible { outline: 2px solid var(--b); outline-offset: 3px; }
+main { padding: 40px var(--margen) var(--c); }
+.caja { max-width: calc(var(--c) * 6); }
+
+/* texto: siempre sobre banda, para que las cruces no lo ensucien */
+.banda { background: var(--n); padding: 3px 10px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.inversa { background: var(--b); color: var(--n); }
+.lema { display: flex; align-items: center; gap: 6px; margin: 0 0 14px -4px; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; }
+h1 { margin: 0 0 22px; font-weight: 700; font-size: clamp(42px, 9.2vw, 124px); line-height: 1.18; letter-spacing: -.03em; text-transform: uppercase; }
+h1 .banda { background: var(--b); color: var(--n); padding: 0 .16em; }
+h2 { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+h3 { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.7; overflow-wrap: anywhere; }
+small, .pequeno { font-size: 13px; }
+.cifra { font-size: 56px; font-weight: 700; line-height: 1.1; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+a { color: inherit; text-underline-offset: 4px; }
+.cursor { display: inline-block; width: .5em; height: 1em; margin-left: .1em; background: var(--b); vertical-align: -.17em; animation: parpadeo 1.2s steps(1) infinite; }
+@keyframes parpadeo { 50% { visibility: hidden; } }
+
+/* controles */
+button, .boton, select, textarea, input:not([type=checkbox], [type=radio], [type=range], [type=file]) {
+  font: inherit; color: var(--b); background: var(--n); border: 1px solid var(--b); min-height: 44px; }
+input, select, textarea { padding: 0 14px; font-size: 16px; min-width: 0; }
+textarea { width: 100%; padding: 12px 14px; }
+:is(input, textarea, select):focus { outline: 1px solid var(--b); outline-offset: -4px; }
+::placeholder { color: var(--b); opacity: 1; }
+button, .boton { display: inline-block; padding: 9px 18px; font-size: 13px; font-weight: 600; letter-spacing: .06em; text-decoration: none; cursor: pointer; }
+:is(button, .boton):hover { background: var(--b); color: var(--n); }
+.lleno { background: var(--b); color: var(--n); min-height: 58px; padding: 0 30px; font-size: 15px; white-space: nowrap; }
+.lleno:hover { background: var(--n); color: var(--b); }
+button:disabled { cursor: not-allowed; border-style: dashed; background: var(--n); color: var(--b); }
+.fila { display: flex; }                       /* campo + botón pegados */
+.fila > input { flex: 1; min-height: 58px; padding: 0 18px; border-right: 0 !important; }
+.grupo { display: flex; flex-wrap: wrap; padding-right: 1px; }   /* botones que comparten borde */
+.grupo > * { margin: 0 -1px -1px 0; }
+.marca { display: flex; align-items: center; gap: 12px; width: fit-content; min-height: 44px; padding-right: 10px; background: var(--n); cursor: pointer; }
+.marca input { appearance: none; flex: none; width: 22px; height: 22px; margin: 0; padding: 0; border: 1px solid var(--b); background: var(--n); }
+.marca input:checked { background: var(--b); box-shadow: inset 0 0 0 4px var(--n); }
+/* elegir una: <div class="opciones"><label><input type="radio"><span>Texto</span></label>… */
+.opciones { display: flex; flex-wrap: wrap; gap: 6px; }
+.opciones label { position: relative; font-size: 13px; }
+.opciones input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.opciones span { display: block; border: 1px solid var(--b); background: var(--n); padding: 11px 14px; }
+.opciones :checked + span { background: var(--b); color: var(--n); }
+.opciones :focus-visible + span { outline: 2px solid var(--b); outline-offset: 2px; }
+
+/* superficies */
+.panel { background: var(--n); border: 1px solid var(--b); padding: 20px; }
+.casillas { display: grid; grid-template-columns: repeat(auto-fill, calc(var(--c) * 3)); }
+.casilla { position: relative; min-height: calc(var(--c) * 2); padding: 18px; display: flex; flex-direction: column; align-items: flex-start; box-shadow: 0 0 0 1px var(--b); background: var(--n); }
+.casilla > :last-child { margin-top: auto; }
+.avance { position: relative; height: 24px; border: 1px solid var(--b); background: var(--n); padding: 3px; }
+.avance > i { display: block; height: 100%; width: var(--p, 0%); background: var(--b); }
+table { width: 100%; border-collapse: collapse; background: var(--n); font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { border: 1px solid var(--b); padding: 9px 12px; text-align: left; }
+thead th { background: var(--b); color: var(--n); }
+dialog { color: var(--b); background: var(--n); border: 1px solid var(--b); padding: 20px; max-width: min(480px, calc(100vw - 40px)); }
+dialog::backdrop { background: var(--n); }
+
+/* foto en trama de puntos. El contenedor necesita alto o aspect-ratio */
+.trama { position: relative; overflow: hidden; background: #000; filter: grayscale(1) contrast(30); isolation: isolate; }
+.trama img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: contrast(.75); }
+.trama::after { content: ""; position: absolute; inset: 0; mix-blend-mode: hard-light; opacity: .5; background: radial-gradient(circle, #000, #fff) 0 0 / 4px 4px; }
+
+/* esquinas de mira para lo seleccionado */
+.mira { position: relative; }
+.mira::after { content: ""; position: absolute; inset: 6px; pointer-events: none; --l: linear-gradient(var(--b), var(--b)); --t: 2px; --g: 18px;
+  background: var(--l) 0 0 / var(--g) var(--t), var(--l) 0 0 / var(--t) var(--g), var(--l) 100% 0 / var(--g) var(--t), var(--l) 100% 0 / var(--t) var(--g),
+    var(--l) 0 100% / var(--g) var(--t), var(--l) 0 100% / var(--t) var(--g), var(--l) 100% 100% / var(--g) var(--t), var(--l) 100% 100% / var(--t) var(--g);
+  background-repeat: no-repeat; }
+
+@media (max-width: 780px) {
+  :root { --margen: 20px; --c: calc((100vw - 40px) / 3); }
+  main { padding-top: 28px; }
+  h1 { font-size: 13.2vw; }
+  .lleno { padding: 0 18px; }
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

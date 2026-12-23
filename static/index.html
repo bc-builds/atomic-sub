@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="es" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>Atomic Sub</title>
+<link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+<link rel="stylesheet" href="/static/base.css">
+<link rel="stylesheet" href="/static/estilo.css">
+</head>
+<body>
+<main>
+  <p class="lema"><img src="/static/logo.svg" alt="" width="56" height="56"><span class="banda">atomic sub_</span></p>
+  <h1><span class="banda">Suelta<br>la peli</span><span class="cursor" aria-hidden="true"></span></h1>
+  <div class="caja">
+    <p class="intro"><span class="banda">La escucho en su idioma y te escribo los subtítulos. Una o una temporada entera. No sale nada de tu ordenador.</span></p>
+    <button id="elegir" class="lleno">Elegir película</button>
+    <input id="archivos" type="file" multiple hidden accept="video/*,audio/*,.mkv,.ts,.m2ts,.avi,.flv,.wmv">
+    <div id="aviso" role="alert" hidden></div>
+    <div id="fichas"></div>
+  </div>
+  <section id="trabajos" class="casillas" aria-label="Subtítulos"></section>
+</main>
+<div id="soltar" hidden aria-hidden="true"><span>Suéltala</span></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

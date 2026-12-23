@@ -1,0 +1,64 @@
+"""Las reglas de los subtítulos, sin modelos. Se pasa con: .venv/bin/python -m unittest discover test"""
+import re
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import subtitulos as s
+from subtitulos import Palabra
+
+
+def palabras(texto, ini=0.0, ritmo=.3):
+    salen = []
+    for t in texto.split():
+        salen.append(Palabra(ini, ini + ritmo, " " + t))
+        ini += ritmo
+    return salen
+
+
+class Pruebas(unittest.TestCase):
+    def test_frases(self):
+        f = s.frases(palabras("I saw Mr. Smith today. Did you? No."))
+        self.assertEqual([s.unir(x) for x in f], ["I saw Mr. Smith today.", "Did you?", "No."])
+
+    def test_una_pausa_separa(self):
+        self.assertEqual(len(s.frases(palabras("espera un momento") + palabras("ya está aquí", 5))), 2)
+
+    def test_fuera_inventos(self):
+        self.assertEqual(s.frases(palabras("Subtítulos realizados por la comunidad de Amara.org")), [])
+        self.assertEqual(s.frases(palabras("Thanks for watching!")), [])
+        self.assertEqual(len(s.frases(palabras("Thanks for watching my kids tonight."))), 1)
+
+    def test_legibles_y_sin_pisarse(self):
+        texto = ("Cuando llegamos al pueblo, ya no quedaba nadie, porque todos se habían ido la noche anterior sin avisar a nadie, "
+                 "y nos tocó dormir en el coche. Vale. Sí. ¿Y qué hicisteis después? ") * 6
+        subs = s.montar(s.frases(palabras(texto, ritmo=.22)))
+        for a, b in zip(subs, subs[1:]):
+            self.assertLessEqual(a.fin, b.ini)
+        for x in subs:
+            self.assertGreater(x.fin, x.ini)
+            self.assertLessEqual(x.fin - x.ini, s.MAX_SEG + .01)
+            lineas = s.en_lineas(x.texto).split("\n")
+            self.assertLessEqual(len(lineas), 2)
+            self.assertLessEqual(max(map(len, lineas)), 50)
+        self.assertEqual(" ".join(x.texto for x in subs), re.sub(r"\s+", " ", texto).strip())   # no se pierde nada
+
+    def test_japones_sin_espacios(self):
+        ps = [Palabra(i * .2, i * .2 + .2, c) for i, c in enumerate("昨日の夜はとても寒かったので私たちは家に帰って温かいお茶を飲みながら映画を見ました。")]
+        subs = s.montar(s.frases(ps))
+        self.assertTrue(all(max(map(len, s.en_lineas(x.texto).split("\n"))) <= 24 for x in subs))
+        self.assertNotIn(" ", "".join(x.texto for x in subs))
+
+    def test_no_corta_tras_un_tratamiento(self):
+        subs = s.montar(s.frases(palabras("and I feel bound to tell you right now my dear Mr. Otis that the ghost has been seen by several living members")))
+        self.assertFalse([x.texto for x in subs if x.texto.endswith("Mr.") or "Mr.\n" in s.en_lineas(x.texto)])
+
+    def test_repartir_y_srt(self):
+        r = s.repartir("Hola a todos", 10, 12)
+        self.assertEqual((r[0].ini, r[-1].fin), (10, 12))
+        self.assertEqual(s.a_srt(s.montar([r])), "1\n00:00:10,000 --> 00:00:12,000\nHola a todos\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

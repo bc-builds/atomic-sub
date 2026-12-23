@@ -1,0 +1,160 @@
+"""De palabras con su tiempo a subtítulos que se leen bien: frases enteras, dos líneas como mucho y tiempo para leerlas."""
+import math
+import re
+from dataclasses import dataclass
+
+LINEA = 42            # letras por línea; en chino, japonés y coreano, la mitad
+MAX_SEG = 7.0         # lo que aguanta un subtítulo en pantalla
+MIN_SEG = 1.0
+LECTURA = 17          # letras por segundo que se leen sin agobio
+HUECO = 0.08          # respiro entre un subtítulo y el siguiente
+PAUSA = 1.0           # un silencio así separa frases aunque no haya punto
+MAX_FRASE, MAX_FRASE_SEG = 300, 20.0
+
+FIN = re.compile(r"""[.?!…。？！]+["'”’»)\]」』]*$""")
+COMA = re.compile(r"""[,;:、，；：—–]["'”’»)\]]*$""")
+ABREVIATURA = re.compile(r"(?:^|\s)(?:mrs?|ms|dr|dra|sr|sra|srta|st|jr|prof|vs|etc|m|mme|mlle|hr|\w)\.$", re.I)
+ANCHO = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+# Lo que Whisper se inventa en los silencios y los créditos: lo aprendió de subtítulos de internet
+INVENTOS = re.compile(
+    r"amara\.org|subt[ií]tulos (?:realizados|creados|por)|sous-titr\w+ (?:réalisé|par|société)|untertitel (?:im auftrag|von|der)|"
+    r"sottotitoli (?:creati|a cura)|legendas pela|subtitles by|captions? by|opensubtitles|"
+    r"^\W*(?:thanks?(?: you)?(?: so much)? for watching|gracias por ver el v[ií]deo|ご視聴ありがとうございました|字幕由.*|시청해 ?주셔서 감사합니다)\W*$", re.I)
+
+
+@dataclass
+class Palabra:
+    ini: float
+    fin: float
+    texto: str   # con su espacio delante, si lo lleva
+
+
+@dataclass
+class Sub:
+    ini: float
+    fin: float
+    texto: str
+
+
+def unir(palabras):
+    return re.sub(r"\s+", " ", "".join(p.texto for p in palabras)).strip()
+
+
+def linea_max(texto):
+    return LINEA // 2 if len(ANCHO.findall(texto)) > len(texto) / 3 else LINEA
+
+
+def _gusto(antes):
+    """Lo bien que queda cortar después de este texto: tras un punto o una coma sí; dejando colgado un «de la» o un «Sr.», no."""
+    antes = antes.rstrip()
+    if ABREVIATURA.search(antes):
+        return -1
+    if FIN.search(antes):
+        return 1.2
+    if COMA.search(antes):
+        return .8
+    return -.5 if re.search(r"(?:^|\s)[^\W\d]{1,3}$", antes) and not ANCHO.search(antes[-1:]) else 0
+
+
+def _mejor_corte(ps):
+    """Dónde partir una lista de palabras: cerca del medio, y mejor tras una coma o en una pausa."""
+    largos = [len(p.texto) for p in ps]
+    total, llevo, mejor, nota = sum(largos), 0, 1, -math.inf
+    for i in range(1, len(ps)):
+        llevo += largos[i - 1]
+        n = -abs(llevo / total - .5) * 4 + _gusto(ps[i - 1].texto) + min(ps[i].ini - ps[i - 1].fin, 1)
+        if n > nota:
+            mejor, nota = i, n
+    return mejor
+
+
+def frases(palabras):
+    """Agrupa las palabras en frases: es lo que se le da al traductor, que con trozos sueltos se pierde."""
+    salen, actual = [], []
+
+    def cerrar(ps):
+        if len(ps) > 1 and (len(unir(ps)) > MAX_FRASE or ps[-1].fin - ps[0].ini > MAX_FRASE_SEG):
+            c = _mejor_corte(ps)
+            cerrar(ps[:c])
+            cerrar(ps[c:])
+        elif re.search(r"\w", unir(ps)) and not INVENTOS.search(unir(ps)):
+            salen.append(ps)
+
+    for p in palabras:
+        if actual and p.ini - actual[-1].fin > PAUSA:
+            cerrar(actual)
+            actual = []
+        actual.append(p)
+        if FIN.search(p.texto) and not ABREVIATURA.search(unir(actual)):
+            cerrar(actual)
+            actual = []
+    if actual:
+        cerrar(actual)
+    return salen
+
+
+def repartir(texto, ini, fin):
+    """Reparte una frase traducida, palabra a palabra, por el tiempo que duraba la original."""
+    trozos = re.findall(r"\s*\S+", texto)
+    total, llevo, salen = max(sum(map(len, trozos)), 1), 0, []
+    for t in trozos:
+        a = ini + (fin - ini) * llevo / total
+        llevo += len(t)
+        salen.append(Palabra(a, ini + (fin - ini) * llevo / total, t))
+    return salen
+
+
+def montar(lista_frases):
+    """Convierte frases en subtítulos con sus tiempos definitivos."""
+    subs = []
+
+    def partir(ps):
+        t = unir(ps)
+        if len(ps) > 1 and (len(t) > 2 * linea_max(t) or ps[-1].fin - ps[0].ini > MAX_SEG):
+            c = _mejor_corte(ps)
+            partir(ps[:c])
+            partir(ps[c:])
+        elif t:
+            subs.append(Sub(ps[0].ini, ps[-1].fin, t))
+
+    for f in lista_frases:
+        partir(f)
+    subs.sort(key=lambda s: s.ini)
+
+    # los muy cortos y pegados van juntos, para que no parpadeen
+    juntos = []
+    for s in subs:
+        a = juntos[-1] if juntos else None
+        if a and s.ini - a.fin < .4 and s.fin - a.ini <= MAX_SEG and min(a.fin - a.ini, s.fin - s.ini) < 1.2 \
+                and len(a.texto) + len(s.texto) < 2 * linea_max(a.texto + s.texto):
+            a.texto += ("" if ANCHO.match(s.texto) else " ") + s.texto
+            a.fin = max(a.fin, s.fin)
+        else:
+            juntos.append(s)
+
+    # tiempo para leer, sin pisar al siguiente
+    for i, s in enumerate(juntos):
+        quiere = s.ini + min(max(MIN_SEG, len(s.texto) / LECTURA * LINEA / linea_max(s.texto)), MAX_SEG)
+        tope = juntos[i + 1].ini - HUECO if i + 1 < len(juntos) else math.inf
+        s.fin = max(min(max(s.fin, quiere), tope), s.ini + .2)
+    return juntos
+
+
+def en_lineas(texto):
+    """Una línea, o dos parecidas de largo."""
+    m = linea_max(texto)
+    if len(texto) <= m:
+        return texto
+    cortes = [x.end() for x in re.finditer(r"\s+", texto)] or list(range(1, len(texto)))
+    cortes = [i for i in cortes if max(len(texto[:i].strip()), len(texto[i:])) <= m] or cortes
+    c = min(cortes, key=lambda i: max(len(texto[:i].strip()), len(texto[i:])) - 5 * _gusto(texto[:i]))
+    return texto[:c].strip() + "\n" + texto[c:].strip()
+
+
+def _hora(s):
+    ms = round(max(s, 0) * 1000)
+    return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
+
+
+def a_srt(subs):
+    return "\n".join(f"{i}\n{_hora(s.ini)} --> {_hora(s.fin)}\n{en_lineas(s.texto)}\n" for i, s in enumerate(subs, 1))
