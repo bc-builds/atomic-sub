@@ -87,7 +87,7 @@ function pintarFicha() {
 
   const cambia = () => {
     const d = new FormData(form), c = sistema.calidades.find(x => x.id === d.get('calidad')), ids = d.getAll('idiomas');
-    const baja = (c.bajado ? 0 : c.bytes) + (sistema.traductor.bajado || !ids.some(i => i !== 'original') ? 0 : sistema.traductor.bytes);
+    const baja = (c.bajado ? 0 : c.bytes) + (sistema.faltaGrafica ? 1.2e9 : 0) + (sistema.traductor.bajado || !ids.some(i => i !== 'original') ? 0 : sistema.traductor.bytes);
     nota.textContent = [
       { rapida: 'Para salir del paso: con acentos cerrados o mucho ruido se equivoca más.', buena: 'Casi tan fina como la mejor y mucho más rápida.', maxima: 'La que mejor oye, y la más lenta.' }[c.id],
       sistema.grafica ? 'Va con tu gráfica.' : 'Sin gráfica NVIDIA va con el procesador: tarda bastante más.',
@@ -145,7 +145,7 @@ function frase(t) {
   if (t.estado === 'cancelado') return 'Cancelado';
   if (t.estado === 'error') return t.error;
   if (t.estado === 'listo') return `Listo en ${dura(t.segundos)} / hablan en ${t.hablado.toLowerCase()} / ${t.hechos.map(h => h.endsWith('.mkv') ? 'copia .mkv' : h.split('.').slice(-2).join('.')).join(', ')} en «${t.carpeta}»`;
-  const que = { preparando: 'Preparando el sonido…', bajando: 'Bajando el modelo, solo esta vez', escuchando: 'Escuchando', traduciendo: 'Traduciendo', guardando: 'Guardando…' }[t.fase] ?? 'Preparando…';
+  const que = { preparando: 'Preparando el sonido…', grafica: 'Bajando lo de tu gráfica NVIDIA, solo esta vez', bajando: 'Bajando el modelo, solo esta vez', escuchando: 'Escuchando', traduciendo: 'Traduciendo', guardando: 'Guardando…' }[t.fase] ?? 'Preparando…';
   return que + (t.restante ? ` / quedan ${dura(t.restante)}` : '');
 }
 function pintar(t) {

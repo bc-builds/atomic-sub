@@ -17,6 +17,9 @@ REPOSITORIO = "bc-builds/atomic-sub"
 # Con el repo en privado GitHub no enseña nada y no hay actualizaciones
 LISTA = os.environ.get("ATOMIC_SUB_VERSIONES") or f"https://api.github.com/repos/{REPOSITORIO}/releases/latest"
 NUEVA = modelos.DATOS / "nueva"   # nueva/<versión>: bajada entera y lista para poner
+# La del instalador de Windows se actualiza con el instalador nuevo; las demás, con el zip
+INSTALADA = Path(sys.executable).name.lower() == "atomic sub.exe"
+CLAVE = "instalador.exe" if INSTALADA else "app.py"
 
 
 def numeros(texto):
@@ -36,7 +39,7 @@ def lista():
     mia = instalada()
     if not mia or not NUEVA.is_dir():
         return None
-    hay = [d.name for d in NUEVA.iterdir() if numeros(d.name) > numeros(mia) and (d / "app.py").is_file()]
+    hay = [d.name for d in NUEVA.iterdir() if numeros(d.name) > numeros(mia) and (d / CLAVE).is_file()]
     return max(hay, key=numeros, default=None)
 
 
@@ -45,6 +48,9 @@ def buscar():
     mia = instalada()
     if not mia:
         return
+    for d in NUEVA.glob("*"):   # la que se acaba de poner
+        if numeros(d.name) <= numeros(mia):
+            shutil.rmtree(d, ignore_errors=True)
     try:
         pet = urllib.request.Request(LISTA, headers={"Accept": "application/vnd.github+json", "User-Agent": "atomic-sub"})
         with urllib.request.urlopen(pet, timeout=15) as r:
@@ -52,19 +58,21 @@ def buscar():
         n = v["tag_name"].removeprefix("v")
         if numeros(n) <= max(numeros(mia), numeros(lista() or "")):
             return
-        z = next(a for a in v["assets"] if a["name"].endswith(".zip") and (a.get("digest") or "").startswith("sha256:"))
-        with urllib.request.urlopen(z["browser_download_url"], timeout=60) as r:
-            datos = r.read()
-        if hashlib.sha256(datos).hexdigest() != z["digest"].removeprefix("sha256:"):
-            raise ValueError("lo bajado no coincide con lo publicado")
+        z = next(a for a in v["assets"] if a["name"].endswith(".exe" if INSTALADA else ".zip") and (a.get("digest") or "").startswith("sha256:"))
         medio = modelos.DATOS / f".nueva-{uuid.uuid4().hex}"
         try:
-            medio.mkdir(parents=True)
-            zip_ = medio / "v.zip"
-            zip_.write_bytes(datos)
-            with zipfile.ZipFile(zip_) as f:
-                f.extractall(medio)
-            NUEVA.mkdir(exist_ok=True)
+            (medio / "atomic-sub").mkdir(parents=True)
+            bajado, suma = medio / ("atomic-sub/instalador.exe" if INSTALADA else "v.zip"), hashlib.sha256()
+            with urllib.request.urlopen(z["browser_download_url"], timeout=60) as r, open(bajado, "wb") as f:
+                while trozo := r.read(1 << 20):
+                    suma.update(trozo)
+                    f.write(trozo)
+            if suma.hexdigest() != z["digest"].removeprefix("sha256:"):
+                raise ValueError("lo bajado no coincide con lo publicado")
+            if not INSTALADA:
+                with zipfile.ZipFile(bajado) as f:
+                    f.extractall(medio)
+            NUEVA.mkdir(parents=True, exist_ok=True)
             (medio / "atomic-sub").replace(NUEVA / ".".join(map(str, numeros(n))))   # de golpe: nunca aparece a medias
         finally:
             shutil.rmtree(medio, ignore_errors=True)
@@ -106,6 +114,16 @@ def poner():
     shutil.rmtree(NUEVA, ignore_errors=True)
     shutil.rmtree(copia, ignore_errors=True)
     return True
+
+
+def al_cerrar(reabrir_):
+    """Lo último que hace la app: ponerse la versión nueva, si la hay, y abrirse otra vez si se lo han pedido."""
+    if not INSTALADA:
+        poner()
+        if reabrir_:
+            reabrir()
+    elif n := lista():
+        subprocess.Popen([str(NUEVA / n / CLAVE), "/SUPPRESSMSGBOXES", "/NORESTART", *(["/SILENT", "/REABRIR=1"] if reabrir_ else ["/VERYSILENT"])])
 
 
 def reabrir():

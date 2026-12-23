@@ -3,3 +3,10 @@
 __pycache__/
 version.txt
 *.zip
+nuget/
+python.zip
+paquete/
+arte-bmp/
+salida/
+capturas/
+rcedit.exe

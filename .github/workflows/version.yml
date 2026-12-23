@@ -2,7 +2,7 @@ name: Versión
 
 on:
   push:
-    branches: [main]
+    branches: [main, instalador]   # en «instalador» se prueba sin publicar
     paths-ignore: ["README.md"]
   workflow_dispatch:
 
@@ -13,11 +13,11 @@ permissions:
   contents: write
 
 env:
-  VERSION: 0.1.${{ github.run_number }}
+  VERSION: 0.2.${{ github.run_number }}
   PYTHONUTF8: 1
 
 jobs:
-  version:
+  zip:
     runs-on: windows-latest
     timeout-minutes: 40
     defaults:
@@ -28,20 +28,88 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
-
+      - name: Reglas de los subtítulos
+        run: python -m unittest discover test
       - name: Montar el zip
         run: |
           printf %s "$VERSION" > version.txt
           git archive --format=zip --prefix=atomic-sub/ --add-file=version.txt -o "Atomic-Sub-$VERSION.zip" HEAD
-
-      - name: Reglas de los subtítulos
-        run: python -m unittest discover test
-
       - name: Probarlo de verdad
         run: python test/recorrido.py "Atomic-Sub-$VERSION.zip" --ventana
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zip
+          path: Atomic-Sub-*.zip
 
-      - name: Publicar
-        if: github.ref == 'refs/heads/main'
-        env:
+  instalador:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Montar el paquete
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+          Invoke-WebRequest https://www.nuget.org/api/v2/package/python/3.13.17 -OutFile python.zip
+          Expand-Archive python.zip nuget
+          New-Item -ItemType Directory paquete | Out-Null
+          Move-Item nuget/tools paquete/python
+          $py = "$pwd/paquete/python/python.exe"
+          & $py -I -m ensurepip --upgrade
+          & $py -I -m pip install -q --disable-pip-version-check --no-warn-script-location -r requirements.txt
+          Remove-Item -Recurse -Force paquete/python/Lib/test, paquete/python/Lib/idlelib, paquete/python/include, paquete/python/libs -ErrorAction SilentlyContinue
+          # el ejecutable de la app: el de Python con nuestro nombre e icono
+          $exe = "$pwd/paquete/python/Atomic Sub.exe"
+          Copy-Item paquete/python/pythonw.exe $exe
+          $signtool = (Get-ChildItem "${env:ProgramFiles(x86)}/Windows Kits/10/bin/*/x64/signtool.exe" | Sort-Object FullName | Select-Object -Last 1).FullName
+          & $signtool remove /s $exe   # la firma de Python dejaría de valer al cambiarlo
+          Invoke-WebRequest https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe -OutFile rcedit.exe
+          ./rcedit.exe $exe --set-icon windows/icono.ico --set-version-string FileDescription "Atomic Sub" --set-version-string ProductName "Atomic Sub" --set-version-string OriginalFilename "Atomic Sub.exe" --set-file-version $env:VERSION --set-product-version $env:VERSION
+          Copy-Item *.py, requisitos-nvidia.txt, windows/escritorio.py, windows/icono.ico paquete
+          Copy-Item -Recurse static paquete
+          Set-Content paquete/version.txt $env:VERSION -NoNewline
+          $ff = & $py -I -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
+          New-Item -ItemType Directory arte-bmp | Out-Null
+          Get-ChildItem windows/arte/*.png | ForEach-Object { & $ff -v error -i $_.FullName -pix_fmt bgr24 "arte-bmp/$($_.BaseName).bmp" }
+
+      - name: Compilar el instalador
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc /Q "/DVersion=$env:VERSION" windows\instalador.iss
+          Get-ChildItem salida
+
+      - name: Probarlo de verdad
+        run: ./windows/probar.ps1 (Get-ChildItem salida/*.exe).FullName
+
+      - name: Capturas a una rama (solo en pruebas)
+        if: always() && github.ref == 'refs/heads/instalador'
+        run: |
+          cd capturas
+          git init -q -b capturas
+          git add .
+          git -c user.name=ci -c user.email=ci@localhost commit -q -m "Capturas de ${{ github.sha }}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" capturas
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: instalador
+          path: salida/*.exe
+
+  publicar:
+    needs: [zip, instalador]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          merge-multiple: true
+      - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v$VERSION" "Atomic-Sub-$VERSION.zip" --target "$GITHUB_SHA" --title "Atomic Sub $VERSION" --notes "Descarga el zip, descomprímelo y abre iniciar.bat." --latest
+        run: |
+          gh release create "v$VERSION" *.exe *.zip -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Atomic Sub $VERSION" --latest \
+            --notes "**Windows:** descarga el instalador (.exe) y ábrelo. **Mac y Linux:** el zip."

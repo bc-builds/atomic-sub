@@ -2,15 +2,16 @@
 import ctypes
 import gc
 import hashlib
-import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import av
+import ctranslate2
 import imageio_ffmpeg
 import numpy as np
 
@@ -95,30 +96,26 @@ def sacar_audio(ruta, pista, canales, seguir):
 
 # ---------- gráfica o procesador ----------
 
+NVIDIA = modelos.DATOS / "nvidia"   # las librerías que pide la gráfica: 1,2 GB que solo se bajan si hay una
+PIDE_NVIDIA = Path(__file__).resolve().parent / "requisitos-nvidia.txt"
+
+
 def _preparar_nvidia():
-    """Las librerías de NVIDIA llegan por pip y nadie las busca ahí: se le enseñan al motor."""
-    for paquete in ("nvidia.cublas", "nvidia.cudnn"):
-        try:
-            sitio = importlib.util.find_spec(paquete)
-        except ModuleNotFoundError:
-            return
-        for base in (sitio.submodule_search_locations if sitio else []):
-            if sys.platform == "win32":
-                d = os.path.join(base, "bin")
-                if os.path.isdir(d):
-                    os.add_dll_directory(d)
-                    os.environ["PATH"] = d + os.pathsep + os.environ["PATH"]
-            else:
-                for so in sorted(Path(base, "lib").glob("*.so.*")):
-                    try:
-                        ctypes.CDLL(str(so), mode=ctypes.RTLD_GLOBAL)
-                    except OSError:
-                        pass
+    """Nadie busca las librerías ahí: se le enseñan al motor."""
+    for base in (NVIDIA / "nvidia" / "cublas", NVIDIA / "nvidia" / "cudnn"):
+        if sys.platform == "win32" and (base / "bin").is_dir():
+            os.add_dll_directory(str(base / "bin"))
+            os.environ["PATH"] = f"{base / 'bin'}{os.pathsep}{os.environ['PATH']}"
+        elif sys.platform != "win32":
+            for so in sorted((base / "lib").glob("*.so.*")):
+                try:
+                    ctypes.CDLL(str(so), mode=ctypes.RTLD_GLOBAL)
+                except OSError:
+                    pass
+
 
 
 _preparar_nvidia()
-import ctranslate2  # noqa: E402
-
 HILOS = max(min(os.cpu_count() or 4, 4), (os.cpu_count() or 4) // 2)
 _sin_grafica = False
 
@@ -128,6 +125,33 @@ def hay_grafica():
         return not _sin_grafica and ctranslate2.get_cuda_device_count() > 0
     except RuntimeError:
         return False
+
+
+def falta_nvidia():
+    if not hay_grafica():
+        return False
+    try:
+        return (NVIDIA / "listo.txt").read_bytes() != PIDE_NVIDIA.read_bytes()
+    except OSError:
+        return True
+
+
+def traer_nvidia(seguir):
+    """Con pip, en su carpeta. Si no se puede, esta vez va con el procesador y a la próxima se vuelve a intentar."""
+    python = Path(sys.executable).with_name("python.exe") if sys.platform == "win32" else sys.executable
+    p = subprocess.Popen([str(python), "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-deps", "--upgrade", "--target", str(NVIDIA),
+                          "-r", str(PIDE_NVIDIA)], stdin=subprocess.DEVNULL, creationflags=SIN_VENTANA)
+    try:
+        while p.poll() is None:
+            seguir()
+            time.sleep(.3)
+    except BaseException:
+        p.kill()
+        p.wait()
+        raise
+    if p.returncode == 0:
+        (NVIDIA / "listo.txt").write_bytes(PIDE_NVIDIA.read_bytes())
+        _preparar_nvidia()
 
 
 def _maneras():
@@ -169,6 +193,9 @@ def escuchar(ruta, pista, canales, habla, calidad, avisar, seguir):
         return d["idioma"], [[Palabra(*p) for p in f] for f in d["frases"]]
     except (OSError, ValueError, KeyError, TypeError):
         pass
+    if falta_nvidia():
+        avisar("grafica", None, None)
+        traer_nvidia(seguir)
     carpeta = modelos.traer(calidad, lambda p: avisar("bajando", p, None), seguir)
     avisar("preparando", None, None)
     audio = sacar_audio(ruta, pista, canales, seguir)

@@ -8,12 +8,12 @@ Funciona en tu ordenador, sin cuentas ni anuncios, y la película no sale de él
 
 ## Abrirla
 
-Descarga `Atomic-Sub-….zip` de la última versión en [Releases](https://github.com/bc-builds/atomic-sub/releases/latest) y descomprímelo donde quieras.
+De la última versión en [Releases](https://github.com/bc-builds/atomic-sub/releases/latest):
 
-- **Windows:** doble clic en `iniciar.bat`. No hace falta tener nada instalado: lo trae él.
-- **Mac / Linux:** `./iniciar.sh`, con Python 3.10 a 3.14.
+- **Windows:** descarga `Atomic-Sub-Instalador-….exe` y ábrelo. Lo lleva todo dentro y no pide permisos de administrador.
+- **Mac / Linux:** descomprime el zip y abre `./iniciar.sh`, con Python 3.10 a 3.14. La primera vez instala lo que falta.
 
-La primera vez tarda porque baja lo que falta (ffmpeg incluido).
+En Windows el zip también vale, sin instalar nada: se abre con `iniciar.bat`.
 
 Se abre en su ventana; si no puede, en el navegador (http://localhost:8775). En el navegador tiene que copiar la película para leerla
 y los subtítulos van a `Descargas/Atomic Sub`.
@@ -33,14 +33,14 @@ y los subtítulos van a `Descargas/Atomic Sub`.
 | Buena | Whisper large-v3-turbo | 1,6 GB |
 | La mejor | Whisper large-v3 | 3,1 GB |
 
-Traducir pide además el traductor, 1,4 GB. Con una gráfica **NVIDIA** la usa sola; con AMD o Intel va con el procesador, más lento.
+Traducir pide además el traductor, 1,4 GB. Con una gráfica **NVIDIA** la usa sola (baja 1,2 GB más la primera vez); con AMD o Intel va con el procesador, más lento.
 
 Los modelos están en `%LOCALAPPDATA%\Atomic Sub` (en Mac y Linux, `~/.atomic-sub`). Se puede borrar esa carpeta para recuperar sitio.
 
 ## Versiones automáticas
 
-Con cada cambio en `main`, GitHub Actions (`.github/workflows/version.yml`) monta el zip, lo prueba en un Windows de verdad
-(abre la app, subtitula y se actualiza) y lo publica en **Releases**. Si algo falla, no publica.
+Con cada cambio en `main`, GitHub Actions (`.github/workflows/version.yml`) monta el instalador y el zip, los prueba en un Windows de verdad
+(instala, subtitula, se actualiza y se desinstala) y los publica en **Releases**. Si algo falla, no publica.
 
 La app baja la versión nueva por detrás y la instala al cerrarla. Solo si el repositorio es público: en privado GitHub no deja verla.
 Con el repositorio clonado no se toca nada: ahí se actualiza con `git pull`.
@@ -54,7 +54,7 @@ Con el repositorio clonado no se toca nada: ahí se actualiza con `git pull`.
 ## Por dentro
 
 `app.py` (ventana, cola y API), `motor.py` (escuchar, traducir y guardar), `subtitulos.py` (cortar y cuadrar los tiempos),
-`modelos.py` (bajar los modelos), `static/` (interfaz; `base.css` es la misma de Atomic Convert y Atomic Elo).
+`modelos.py` (bajar los modelos), `windows/` (instalador; sus pantallas salen de `windows/arte/generar.js`), `static/` (interfaz; `base.css` es la misma de Atomic Convert y Atomic Elo).
 
     .venv/bin/python -m unittest discover test
 

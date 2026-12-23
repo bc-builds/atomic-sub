@@ -27,6 +27,7 @@ from motor import Cancelado, ErrorUsuario
 PUERTO = 8775
 DESCARGAS = Path(os.environ.get("ATOMIC_SUB_CARPETA", Path.home() / "Downloads" / "Atomic Sub"))
 TEMPORAL = modelos.DATOS / "temporal"
+REGISTRO = modelos.DATOS / "registro.txt"   # donde escribe la versión instalada, que no tiene consola
 CALIDADES = ["rapida", "buena", "maxima"]
 ACTIVOS = ("cola", "marcha")
 
@@ -131,7 +132,7 @@ def explicar(e):
         return "Me he quedado sin memoria. Cierra algún programa o prueba con menos calidad."
     if isinstance(e, OSError) and e.errno == 28:
         return "No queda sitio en el disco."
-    return "Algo ha fallado. El detalle está en la ventana negra de la consola."
+    return f"Algo ha fallado. El detalle está en {REGISTRO}" if actualizar.INSTALADA else "Algo ha fallado. El detalle está en la ventana negra de la consola."
 
 
 def publico(t):
@@ -177,7 +178,7 @@ def inicio():
 @app.get("/api/estado")
 def estado():
     return jsonify(
-        app="atomic-sub", version=actualizar.instalada(), grafica=motor.hay_grafica(),
+        app="atomic-sub", version=actualizar.instalada(), grafica=motor.hay_grafica(), faltaGrafica=motor.falta_nvidia(),
         calidades=[{"id": c, "bytes": modelos.MODELOS[c][1], "bajado": modelos.bajado(c)} for c in CALIDADES],
         traductor={"bytes": modelos.MODELOS["traductor"][1], "bajado": modelos.bajado("traductor")},
         aTraducir=[{"id": i, "nombre": nombre(i)} for i in A_TRADUCIR],
@@ -367,15 +368,33 @@ def abrir_ventana(url):
     def cargada():
         ventana.dom.document.events.drop += DOMEventHandler(soltado, prevent_default=True)
 
+    ancho, alto = 1240, 860
+    if sys.platform == "win32":
+        import ctypes
+        ancho, alto = (min(n, ctypes.windll.user32.GetSystemMetrics(i) - m) for n, i, m in ((ancho, 0, 40), (alto, 1, 80)))
+
     try:
-        ventana = webview.create_window("Atomic Sub", url, js_api=Puente(), width=1240, height=860, min_size=(420, 560), background_color="#000000")
+        ventana = webview.create_window("Atomic Sub", url, js_api=Puente(), width=ancho, height=alto, min_size=(420, 560), background_color="#000000")
         ventana.events.loaded += cargada
+        if sys.platform == "win32":
+            ventana.events.shown += titulo_negro
         webview.start(private_mode=False, storage_path=str(modelos.DATOS / "ventana"))   # hasta que se cierra
         return True
     except Exception as e:   # sin WebView2, sin GTK…: queda el navegador
         print(f"Sin ventana propia ({e}); uso el navegador.", file=sys.stderr)
         ventana = None
         return False
+
+
+def titulo_negro():
+    """La barra de título, del color de la app. Lo que no conozca Windows 10 lo ignora."""
+    import ctypes
+    try:
+        h = ctypes.c_void_p(ventana.native.Handle.ToInt64())
+        for atributo, valor in ((20, 1), (35, 0x000000), (36, 0xEDEDED)):
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(h, atributo, ctypes.byref(ctypes.c_int(valor)), 4)
+    except Exception as e:   # es un retoque: sin él se vive
+        print(f"Ventana sin retocar: {e}", file=sys.stderr)
 
 
 def ya_abierta(url):
@@ -401,12 +420,15 @@ def main():
     except OSError:
         if not ya_abierta(url):
             sys.exit(f"El puerto {a.puerto} lo usa otro programa. Prueba con --puerto 8776")
+        if sys.platform == "win32":
+            import ctypes
+            ctypes.windll.user32.AllowSetForegroundWindow(-1)   # si no, Windows no la deja ponerse delante
         try:
             urllib.request.urlopen(urllib.request.Request(url + "/api/mostrar", b"", {"X-Atomic": "sub"}), timeout=5).close()
         except OSError:
             webbrowser.open(url)
         return
-    if actualizar.poner():   # se quedó pendiente: la última vez no se cerró bien
+    if not actualizar.INSTALADA and actualizar.poner():   # se quedó pendiente: la última vez no se cerró bien
         servidor.close()
         return actualizar.reabrir()
     threading.Thread(target=vigilar, daemon=True).start()
@@ -419,18 +441,20 @@ def main():
         if a.sin_abrir or a.navegador or not abrir_ventana(url):
             if not a.sin_abrir:
                 webbrowser.open(url)
-            while hilo.is_alive() and not reinicio.wait(1):
-                pass
+            if actualizar.INSTALADA:   # sin ventana ni consola no habría forma de cerrarla
+                import ctypes
+                ctypes.windll.user32.MessageBoxW(None, "Atomic Sub está abierta en tu navegador.\n\nCierra este aviso cuando acabes y se cerrará.", "Atomic Sub", 0x40)
+            else:
+                while hilo.is_alive() and not reinicio.wait(1):
+                    pass
     except KeyboardInterrupt:
         pass
     for t in trabajos.values():
         t["cancelar"] = True
     pool.shutdown(cancel_futures=True)   # deja cerrar bien lo que esté a medias
     shutil.rmtree(TEMPORAL, ignore_errors=True)
-    actualizar.poner()
-    if reinicio.is_set():
-        servidor.close()
-        actualizar.reabrir()
+    servidor.close()
+    actualizar.al_cerrar(reinicio.is_set())
 
 
 if __name__ == "__main__":
