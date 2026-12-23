@@ -16,14 +16,14 @@ where nvidia-smi >nul 2>&1 || goto abrir
 echo Tienes una grafica NVIDIA: bajo lo necesario para usarla, algo mas de 1 GB...
 .venv\Scripts\python -m pip install --disable-pip-version-check -r requisitos-nvidia.txt && copy /y requisitos-nvidia.txt .venv\nvidia.txt >nul
 :abrir
-.venv\Scripts\python app.py %*
-if errorlevel 1 pause
-exit /b
+rem Todo en una linea: al actualizarse cambia este mismo archivo y no hay que volver a leerlo
+.venv\Scripts\python app.py %* & if errorlevel 1 (pause & exit /b 1) else (exit /b 0)
 :sinpython
 echo Falta Python. Bajalo de https://www.python.org/downloads/ y marca "Add python.exe to PATH".
 pause
 exit /b 1
 :mal
+if exist .venv\instalado.txt goto grafica
 echo No he podido instalarlo. Mira la conexion y vuelve a abrirme.
 pause
 exit /b 1

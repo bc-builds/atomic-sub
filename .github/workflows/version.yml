@@ -1,0 +1,47 @@
+name: Versión
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["README.md"]
+  workflow_dispatch:
+
+concurrency:
+  group: version-${{ github.ref }}
+
+permissions:
+  contents: write
+
+env:
+  VERSION: 0.1.${{ github.run_number }}
+  PYTHONUTF8: 1
+
+jobs:
+  version:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Montar el zip
+        run: |
+          printf %s "$VERSION" > version.txt
+          git archive --format=zip --prefix=atomic-sub/ --add-file=version.txt -o "Atomic-Sub-$VERSION.zip" HEAD
+
+      - name: Reglas de los subtítulos
+        run: python -m unittest discover test
+
+      - name: Probarlo de verdad
+        run: python test/recorrido.py "Atomic-Sub-$VERSION.zip" --ventana
+
+      - name: Publicar
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v$VERSION" "Atomic-Sub-$VERSION.zip" --target "$GITHUB_SHA" --title "Atomic Sub $VERSION" --notes "Descarga el zip, descomprímelo y abre iniciar.bat." --latest

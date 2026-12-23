@@ -208,5 +208,23 @@ addEventListener('drop', e => {
   if (!window.pywebview) void subir([...e.dataTransfer.files]);   // si no, lo recoge Python, que ve la ruta (app.py, «soltado»)
 });
 
+// ---- versión nueva: se baja sola; aquí solo se avisa ----
+async function mirarNovedad() {
+  const n = (await api('/api/novedad').catch(() => null))?.version;
+  if (!n) return;
+  $('novedad').firstElementChild.textContent = `Versión ${n} lista. Se instala al cerrar la app.`;
+  $('novedad').hidden = false;
+}
+$('novedad').lastElementChild.onclick = async ev => {
+  const b = ev.currentTarget, antes = sistema.version;
+  b.disabled = true;
+  try { await api('/api/novedad', 'POST', {}); } catch (e) { b.disabled = false; return avisar(e.message); }
+  $('novedad').firstElementChild.textContent = 'Instalando…';
+  // en su ventana se cierra y se abre sola; en el navegador hay que esperar a que vuelva
+  setInterval(async () => { const s = await api('/api/estado').catch(() => null); if (s && s.version !== antes) location.reload(); }, 1500);
+};
+void mirarNovedad();
+setInterval(mirarNovedad, 60e3);
+
 $('elegir').disabled = true;
 fallar(api('/api/estado').then(s => { sistema = s; $('elegir').disabled = false; return mirar(); }));

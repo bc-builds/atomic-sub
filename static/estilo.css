@@ -1,6 +1,9 @@
 /* Lo propio de Atomic Sub. Lo demás, en base.css, igual que en Atomic Convert y Atomic Elo */
 .intro { margin: 0 0 14px; }
 .accion { min-height: 0; padding: 11px 14px; line-height: 1; }
+#novedad { display: flex; align-items: stretch; justify-content: space-between; border: 1px solid var(--b); background: var(--n); margin-bottom: 24px; }
+#novedad p { margin: 0; padding: 9px 14px; align-self: center; }
+#novedad .accion { border-width: 0 0 0 1px; margin: 0; flex: none; }
 #aviso { margin: 20px 0 0; }
 #aviso p { margin: 0 0 6px; }
 #aviso span { background: var(--b); color: var(--n); padding: 3px 10px; box-decoration-break: clone; -webkit-box-decoration-break: clone; overflow-wrap: anywhere; }

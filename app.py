@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 from flask import Flask, abort, jsonify, request, send_file
 
+import actualizar
 import modelos
 import motor
 from idiomas import A_TRADUCIR, IDIOMAS, nombre
@@ -35,6 +36,7 @@ archivos: dict[str, dict] = {}             # lo que has soltado. La página solo
 trabajos: dict[str, dict] = {}
 cerrojo = threading.RLock()
 ventana = None
+reinicio = threading.Event()               # han pedido reabrirla con la versión nueva
 
 
 # ---------- archivos ----------
@@ -175,11 +177,35 @@ def inicio():
 @app.get("/api/estado")
 def estado():
     return jsonify(
-        app="atomic-sub", grafica=motor.hay_grafica(),
+        app="atomic-sub", version=actualizar.instalada(), grafica=motor.hay_grafica(),
         calidades=[{"id": c, "bytes": modelos.MODELOS[c][1], "bajado": modelos.bajado(c)} for c in CALIDADES],
         traductor={"bytes": modelos.MODELOS["traductor"][1], "bajado": modelos.bajado("traductor")},
         aTraducir=[{"id": i, "nombre": nombre(i)} for i in A_TRADUCIR],
         habla=sorted(({"id": i, "nombre": n[0]} for i, n in IDIOMAS.items()), key=lambda x: x["nombre"].replace("Á", "A")))
+
+
+@app.get("/api/novedad")
+def novedad():
+    return jsonify(version=actualizar.lista())
+
+
+@app.post("/api/novedad")
+def poner_novedad():
+    with cerrojo:
+        if any(t["estado"] in ACTIVOS for t in trabajos.values()):
+            raise ErrorUsuario("Espera a que acaben los subtítulos y vuelve a darle.")
+    if not actualizar.lista():
+        raise ErrorUsuario("Ya tienes la última versión.")
+    reinicio.set()
+    if ventana:
+        threading.Timer(.3, ventana.destroy).start()   # después de contestar a la página
+    return "", 204
+
+
+def vigilar():
+    while True:
+        actualizar.buscar()
+        time.sleep(6 * 3600)
 
 
 @app.post("/api/mostrar")
@@ -380,6 +406,10 @@ def main():
         except OSError:
             webbrowser.open(url)
         return
+    if actualizar.poner():   # se quedó pendiente: la última vez no se cerró bien
+        servidor.close()
+        return actualizar.reabrir()
+    threading.Thread(target=vigilar, daemon=True).start()
     shutil.rmtree(TEMPORAL, ignore_errors=True)
     TEMPORAL.mkdir(parents=True, exist_ok=True)
     hilo = threading.Thread(target=servidor.run, daemon=True)
@@ -389,14 +419,18 @@ def main():
         if a.sin_abrir or a.navegador or not abrir_ventana(url):
             if not a.sin_abrir:
                 webbrowser.open(url)
-            while hilo.is_alive():
-                hilo.join(1)
+            while hilo.is_alive() and not reinicio.wait(1):
+                pass
     except KeyboardInterrupt:
         pass
     for t in trabajos.values():
         t["cancelar"] = True
     pool.shutdown(cancel_futures=True)   # deja cerrar bien lo que esté a medias
     shutil.rmtree(TEMPORAL, ignore_errors=True)
+    actualizar.poner()
+    if reinicio.is_set():
+        servidor.close()
+        actualizar.reabrir()
 
 
 if __name__ == "__main__":

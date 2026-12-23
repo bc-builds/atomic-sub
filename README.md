@@ -8,6 +8,8 @@ Funciona en tu ordenador, sin cuentas ni anuncios, y la película no sale de él
 
 ## Abrirla
 
+Descarga `Atomic-Sub-….zip` de la última versión en [Releases](https://github.com/bc-builds/atomic-sub/releases/latest) y descomprímelo donde quieras.
+
 Necesitas Python 3.10 o más nuevo. La primera vez tarda porque instala lo que falta (ffmpeg incluido).
 
 - **Windows:** doble clic en `iniciar.bat`
@@ -34,6 +36,14 @@ y los subtítulos van a `Descargas/Atomic Sub`.
 Traducir pide además el traductor, 1,4 GB. Con una gráfica **NVIDIA** la usa sola; con AMD o Intel va con el procesador, más lento.
 
 Los modelos están en `%LOCALAPPDATA%\Atomic Sub` (en Mac y Linux, `~/.atomic-sub`). Se puede borrar esa carpeta para recuperar sitio.
+
+## Versiones automáticas
+
+Con cada cambio en `main`, GitHub Actions (`.github/workflows/version.yml`) monta el zip, lo prueba en un Windows de verdad
+(abre la app, subtitula y se actualiza) y lo publica en **Releases**. Si algo falla, no publica.
+
+La app baja la versión nueva por detrás y la instala al cerrarla. Solo si el repositorio es público: en privado GitHub no deja verla.
+Con el repositorio clonado no se toca nada: ahí se actualiza con `git pull`.
 
 ## Límites
 
