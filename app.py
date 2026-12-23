@@ -4,6 +4,7 @@ import ipaddress
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -397,6 +398,19 @@ def titulo_negro():
         print(f"Ventana sin retocar: {e}", file=sys.stderr)
 
 
+def crear_servidor(puerto):
+    """OSError si el puerto ya está cogido. En Windows hay que pedirlo en exclusiva: si no, deja que dos copias lo compartan."""
+    from waitress import create_server
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE", socket.SO_REUSEADDR), 1)
+    try:
+        s.bind(("127.0.0.1", puerto))
+    except OSError:
+        s.close()
+        raise
+    return create_server(app, sockets=[s], threads=8, max_request_body_size=1 << 40)
+
+
 def ya_abierta(url):
     try:
         with urllib.request.urlopen(url + "/api/estado", timeout=5) as r:
@@ -414,9 +428,8 @@ def main():
     a = p.parse_args()
     url = f"http://localhost:{a.puerto}"
 
-    from waitress import create_server
     try:
-        servidor = create_server(app, host="127.0.0.1", port=a.puerto, threads=8, max_request_body_size=1 << 40)
+        servidor = crear_servidor(a.puerto)
     except OSError:
         if not ya_abierta(url):
             sys.exit(f"El puerto {a.puerto} lo usa otro programa. Prueba con --puerto 8776")

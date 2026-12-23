@@ -65,7 +65,8 @@ try {
   if ($srt -notmatch 'pa.s') { throw 'Eso no son los subtitulos' }
   Start-Sleep 2; Captura '5-subtitulada'
 
-  Start-Process "$app\python\Atomic Sub.exe" "-I `"$app\escritorio.py`"" -Wait
+  $otra = Start-Process "$app\python\Atomic Sub.exe" "-I `"$app\escritorio.py`"" -PassThru
+  Esperar 'la segunda copia se va' 40 { $otra.HasExited }
   if (@(Proceso).Count -ne 1) { throw 'Abrirla dos veces la duplica' }
   Write-Host 'ok: abrirla dos veces no la duplica'
 
