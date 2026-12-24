@@ -188,17 +188,25 @@ RUIDOS = re.compile(r"\[[^\]]*\]|（[^）]*）|\([^a-záéíóúñü)]*\)|^\s*[-
 QUIEN = re.compile(r"^((?:[-–—]\s*)?)[A-ZÁÉÍÓÚÑÜ][A-ZÁÉÍÓÚÑÜ0-9 .'#&-]{1,24}:(?=\s|$)")
 
 
-def de_srt(texto):
-    """Lee un .srt. Sin etiquetas ni dibujos, y sin las capas repetidas de los .ass."""
+def leer(texto):
+    """Un .srt tal cual está."""
     trozos, salen = TIEMPO.split(texto.replace("\r", "")), []
     for i in range(1, len(trozos), 9):
         h = [int(n) for n in trozos[i:i + 8]]
         ini, fin = (h[j] * 3600 + h[j + 1] * 60 + h[j + 2] + h[j + 3] / 1000 for j in (0, 4))
         cuerpo = re.sub(r"\n\s*\d+\s*$", "", trozos[i + 8]) if i + 9 < len(trozos) else trozos[i + 8]
-        lineas = [re.sub(r"\s+", " ", x.replace("\\h", " ")).strip() for x in ETIQUETAS.sub("", cuerpo).split("\n")]
+        salen.append(Sub(ini, fin, cuerpo.strip()))
+    return salen
+
+
+def de_srt(texto):
+    """Lee un .srt ajeno: sin etiquetas ni dibujos, y sin las capas repetidas de los .ass."""
+    salen = []
+    for s in leer(texto):
+        lineas = [re.sub(r"\s+", " ", x.replace("\\h", " ")).strip() for x in ETIQUETAS.sub("", s.texto).split("\n")]
         t = "\n".join(x for x in lineas if x and not DIBUJO.match(x))
-        if t and fin > ini:
-            salen.append(Sub(ini, fin, t))
+        if t and s.fin > s.ini:
+            salen.append(Sub(s.ini, s.fin, t))
     salen.sort(key=lambda s: s.ini)
     limpios = []
     for s in salen:
@@ -241,6 +249,33 @@ def frases_de_subs(subs):
         else:
             grupos.append(ps)
     return [f for g in grupos for f in frases(g)]
+
+
+# ---------- corregir los hechos ----------
+
+def en_rato(subs, ini, fin):
+    """Cuáles salen en pantalla en ese rato, por su posición."""
+    return [i for i, s in enumerate(subs) if s.ini < max(fin, ini + .2) - .05 and s.fin > ini + .05]
+
+
+def plano(subs):
+    """El texto seguido, como se corrige: las líneas y los cortes ya los pone el programa."""
+    return re.sub(r"\s+", lambda m: "" if "\n" in m[0] and ANCHO.match(m.string[m.start() - 1:]) and ANCHO.match(m.string[m.end():]) else " ",
+                  "\n".join(s.texto for s in subs)).strip()
+
+
+def corregir(subs, ini, fin, antes, texto):
+    """Los mismos subtítulos con ese rato cambiado, o None si ahí ya no pone lo que se estaba corrigiendo."""
+    van = en_rato(subs, ini, fin)
+    if not van or plano([subs[i] for i in van]) != antes:
+        return None
+    a, b = van[0], van[-1]
+    texto = " ".join(texto.replace("-->", "→").split())   # esa flecha, en un .srt, es de los tiempos
+    nuevos = [Sub(subs[a].ini, subs[b].fin, texto)] if texto else []
+    if len(texto) > 2 * linea_max(texto) or (a < b and texto):
+        nuevos = montar([repartir(texto, subs[a].ini, subs[b].fin)])
+        nuevos[-1].fin = max(subs[b].fin, nuevos[-1].ini + .2)
+    return subs[:a] + nuevos + subs[b + 1:]
 
 
 def _hora(s):

@@ -55,7 +55,7 @@ Con el repositorio clonado no se toca nada: ahí se actualiza con `git pull`.
 
 - Traduce frase a frase, sin ver la escena: a veces falla en el tú/usted, el género, los chistes y las frases hechas.
 - Con gente hablando a la vez, música encima o susurros se le escapan cosas. Las canciones, a ratos.
-- Lo que no ha oído claro lo escucha otra vez; si sigue dudando te lo dice en «Dudas», con el minuto. Lo que casi seguro es inventado no lo pone.
+- Lo que no ha oído claro lo escucha otra vez; si sigue dudando te lo dice en «Dudas»: ahí oyes el trozo, lo corriges y se guarda en el archivo. Lo que casi seguro es inventado no lo pone.
 - Si adivina mal el idioma, díselo en «En qué idioma hablan».
 
 ## Por dentro

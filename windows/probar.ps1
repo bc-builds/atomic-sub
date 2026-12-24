@@ -19,7 +19,7 @@ function Estado { try { Invoke-RestMethod "$url/api/estado" -TimeoutSec 3 } catc
 function Lista { Invoke-RestMethod "$url/api/trabajos" }
 function Ultimo { (Lista)[-1] }
 function Subir($f) { Invoke-RestMethod "$url/api/subir?nombre=$(Split-Path $f -Leaf)" -Method Post -Headers @{ 'X-Atomic' = 'sub' } -ContentType application/octet-stream -InFile $f }
-function Api($ruta, $datos) { Invoke-RestMethod "$url/api/$ruta" -Method Post -Headers @{ 'X-Atomic' = 'sub' } -ContentType application/json -Body ($datos | ConvertTo-Json) }
+function Api($ruta, $datos) { Invoke-RestMethod "$url/api/$ruta" -Method Post -Headers @{ 'X-Atomic' = 'sub' } -ContentType application/json -Body ($datos | ConvertTo-Json -Depth 5) }
 function Proceso { Get-Process 'Atomic Sub' -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$app\*" } }
 function Ventana { Proceso | Where-Object { $_.MainWindowTitle -eq 'Atomic Sub' } | Select-Object -First 1 }
 function Asistente { Get-Process | Where-Object { $_.MainWindowTitle -like '*Atomic Sub*' -and $_.ProcessName -like 'Atomic-Sub-Instalador*' } | Select-Object -First 1 }
@@ -169,6 +169,14 @@ try {
   Esperar 'traduce los que ya trae' 120 { (Ultimo).estado -notin 'cola', 'marcha' }
   $t = Ultimo; $srt = Get-Content "$env:USERPROFILE\Downloads\Atomic Sub\trae.es.srt" -Raw -Encoding utf8; Write-Host $srt
   if ($t.estado -ne 'listo' -or -not $t.traia -or $srt -notmatch 'casa') { throw "No los ha traducido: $($t.error)" }
+
+  # --- oir un trozo y corregirlo
+  $w = Invoke-WebRequest "$url/api/trabajos/$($t.id)/oir?ini=1&fin=3"
+  if ($w.RawContentLength -lt 50000) { throw 'No se oye el trozo' }
+  $antes = (($srt -split "`r?`n") | Select-Object -Skip 2 | Where-Object { $_ }) -join ' '
+  Api "trabajos/$($t.id)/dudas" @{ cambios = @(@{ idioma = 'es'; ini = 1; fin = 5; antes = $antes; texto = 'Corregido a mano.' }); vistas = @() } | Out-Null
+  if ((Get-Content "$env:USERPROFILE\Downloads\Atomic Sub\trae.es.srt" -Raw -Encoding utf8) -notmatch 'Corregido a mano') { throw 'No guarda lo corregido' }
+  Write-Host 'ok: se oye el trozo y guarda lo corregido'
 
   # --- cerrar a medias: pregunta, se queda en pausa y luego sigue
   & $ff -v error -y -stream_loop 20 -i $flac larga.flac

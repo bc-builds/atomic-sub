@@ -2,12 +2,15 @@
 import ctypes
 import gc
 import hashlib
+import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
+import wave
 from pathlib import Path
 
 import av
@@ -394,8 +397,44 @@ def dudas(frases, malas, traducidas):
     for i, (f, g) in enumerate(zip(frases, traducidas)):
         por = "oido" if subtitulos.seguridad(f) < DUDOSO else "traduccion" if i in malas else None
         if por:
-            salen.append({"t": f[0].ini, "texto": subtitulos.unir(g)[:200], "por": por})
+            salen.append({"t": f[0].ini, "fin": f[-1].fin, "texto": subtitulos.unir(g)[:200], "por": por,
+                          "original": None if g is f else subtitulos.unir(f)[:300]})
     return salen[:300]
+
+
+# ---------- corregir ----------
+
+def trozo(ruta, pista, ini, fin):
+    """Ese rato de la película, en .wav, para oírlo."""
+    p = subprocess.run([FFMPEG, "-v", "error", "-ss", f"{max(ini, 0):.2f}", "-t", f"{fin - max(ini, 0):.2f}", "-i", str(ruta), "-map", f"0:a:{pista}",
+                        "-ac", "1", "-ar", "24000", "-f", "s16le", "-"], stdin=subprocess.DEVNULL, capture_output=True, creationflags=SIN_VENTANA, timeout=60)
+    if p.returncode or len(p.stdout) < 1000:
+        raise ErrorUsuario("No he podido sacar el sonido de ese trozo.")
+    sale = io.BytesIO()   # la cabecera la pone Python: ffmpeg, sin archivo, no sabe lo que va a durar
+    with wave.open(sale, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(24000)
+        w.writeframes(p.stdout)
+    return sale.getvalue()
+
+
+def leer_srt(ruta):
+    crudo = Path(ruta).read_bytes()
+    try:
+        return subtitulos.leer(crudo.decode("utf-8-sig"))
+    except UnicodeDecodeError:   # guardado con un editor viejo
+        return subtitulos.leer(crudo.decode("cp1252", errors="replace"))
+
+
+def escribir_srt(ruta, subs):
+    """De golpe: si algo falla a mitad, se queda el de antes."""
+    medio = Path(f"{ruta}.parte")
+    try:
+        medio.write_text(subtitulos.a_srt(subs), encoding="utf-8-sig", newline="\r\n")
+        medio.replace(ruta)
+    finally:
+        medio.unlink(missing_ok=True)
 
 
 # ---------- guardar ----------
@@ -412,17 +451,17 @@ def hueco(carpeta, base, fin):
     raise ErrorUsuario("Hay demasiados archivos con ese nombre.")
 
 
-def meter_dentro(ruta, srts, destino, seguir):
-    """Copia la película a un .mkv con los subtítulos dentro. No recomprime nada: la imagen queda igual."""
+def meter_dentro(ruta, srts, destino, seguir, cambia=0):
+    """Copia la película a un .mkv con los subtítulos dentro. No recomprime nada: la imagen queda igual. «cambia»: cuántos de los suyos deja fuera."""
     with av.open(Path(ruta)) as c:
-        antiguos = [s.codec_context.name if s.codec_context else "" for s in c.streams.subtitles]
+        antiguos = [s.codec_context.name if s.codec_context else "" for s in c.streams.subtitles][cambia:]
     orden = [FFMPEG, "-v", "error", "-y", "-fflags", "+genpts", "-i", str(ruta)]
     for _, s in srts:
         orden += ["-i", str(s)]
     orden += ["-map", "0:V?", "-map", "0:a"]
     for i in range(len(srts)):
         orden += ["-map", str(i + 1)]
-    orden += ["-map", "0:s?", "-map", "0:t?", "-c", "copy"]
+    orden += ["-map", "0:s?", *(x for i in range(cambia) for x in ("-map", f"-0:s:{i}")), "-map", "0:t?", "-c", "copy"]
     for i, (idioma, _) in enumerate(srts):
         orden += [f"-c:s:{i}", "srt", f"-metadata:s:s:{i}", f"language={tres_letras(idioma)}",
                   f"-metadata:s:s:{i}", f"title={nombre(idioma)} (Atomic Sub)", f"-disposition:s:{i}", "default" if i == 0 else "0"]
@@ -507,7 +546,9 @@ def subtitular(ruta, a, t, carpeta, avisar, seguir):
         except BaseException:
             peli.unlink(missing_ok=True)
             raise
-        for _, r in hechos:
+        for i, r in hechos:
+            if dudosas:   # para corregirlas sin tener que volver a sacarlos del vídeo
+                shutil.copyfile(r, modelos.DATOS / "temporal" / f"{t['id']}.{i}.srt")
             r.unlink()
         return hablado, bool(trae), [str(peli)], dudosas
     except BaseException:

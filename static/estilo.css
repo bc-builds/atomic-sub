@@ -74,9 +74,16 @@ option::checkmark { display: none; }
 .lleno.hueco:hover { background: var(--b); color: var(--n); }
 
 /* ---- frases dudosas ---- */
-#dudas { padding: 28px; width: min(640px, calc(100vw - 40px)); max-width: none; }
-#dudas p { margin: 14px 0; }
-#dudas ol { list-style: none; margin: 0 0 24px; padding: 0; max-height: 46vh; overflow: auto; border-block: 1px solid var(--b); }
-#dudas li { display: flex; gap: 18px; padding: 8px 0; font-size: 13px; line-height: 1.6; }
-#dudas b { flex: none; font-variant-numeric: tabular-nums; }
-#dudas .lleno { width: 100%; }
+#dudas { padding: 28px; width: min(720px, calc(100vw - 40px)); max-width: none; }
+#dudas > p { margin: 14px 0; }
+#dudas ol { list-style: none; margin: 0 0 24px; padding: 0; max-height: 46vh; overflow: auto; border: 1px solid var(--b); }
+#dudas li { padding: 14px; font-size: 13px; line-height: 1.6; }
+#dudas li + li { border-top: 1px solid var(--b); }
+.cabeza { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
+.cabeza b { font-variant-numeric: tabular-nums; margin-right: auto; }
+.cabeza .accion:first-child { width: 44px; padding-inline: 0; }
+#dudas .original { margin: 0 0 8px; }
+#dudas textarea { display: block; field-sizing: content; resize: none; font-size: 15px; }
+#dudas small + textarea { margin-bottom: 8px; }
+#dudas .dice span { padding: 3px 10px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+#dudas > .grupo > * { flex: 1; }

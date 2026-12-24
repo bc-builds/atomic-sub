@@ -85,6 +85,23 @@ class Pruebas(unittest.TestCase):
         self.assertTrue(s.en_bucle("フォン・フォン・フォン・フォン・フォン"))
         self.assertFalse(s.en_bucle("No, no, no. I said no."))
 
+    def test_corregir(self):
+        subs = [s.Sub(1, 2, "Hola."), s.Sub(3, 5, "Vete a\ncasa."), s.Sub(5.1, 7, "Ahora mismo."), s.Sub(8, 9, "<i>Vale.</i>")]
+        self.assertEqual(s.en_rato(subs, 3, 4.5), [1])
+        self.assertEqual(s.plano(subs[1:3]), "Vete a casa. Ahora mismo.")
+        self.assertEqual(s.plano([s.Sub(0, 1, "何を\nしている"), s.Sub(1, 2, "- Sí.\n- No.")]), "何をしている - Sí. - No.")
+        uno = s.corregir(subs, 3, 5, "Vete a casa.", "Vuelve\na casa. ")
+        self.assertEqual((uno[1].ini, uno[1].fin, uno[1].texto, len(uno)), (3, 5, "Vuelve a casa.", 4))
+        self.assertEqual(uno[3], subs[3])
+        self.assertEqual(s.leer(s.a_srt(uno))[3].texto, "<i>Vale.</i>")   # lo que no se toca queda igual
+        largo = s.corregir(subs, 3, 7, "Vete a casa. Ahora mismo.", "Esto es una frase larguísima que ya no cabe, de ninguna manera, en un solo subtítulo de dos líneas, así que se parte.")
+        self.assertGreater(len(largo), 3)
+        self.assertEqual((largo[1].ini, largo[-2].fin), (3, 7))
+        self.assertTrue(all(a.fin <= b.ini for a, b in zip(largo, largo[1:])))
+        self.assertEqual(len(s.corregir(subs, 3, 5, "Vete a casa.", "  ")), 3)
+        self.assertEqual(len(s.leer(s.a_srt(s.corregir(subs, 3, 5, "Vete a casa.", "a --> b\n\n7")))), 4)
+        self.assertIsNone(s.corregir(subs, 3, 5, "Otra cosa.", "x"))
+
 
 if __name__ == "__main__":
     unittest.main()

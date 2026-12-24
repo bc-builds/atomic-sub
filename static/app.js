@@ -195,21 +195,103 @@ function pintar(t) {
   c.e.classList.toggle('larga', marcha);
   const f = frase(t);
   if (q('.estado span').textContent !== f) q('.estado span').textContent = f;
-  if (c.botones === t.estado) return;   // rehacerlos a cada vuelta se comería los clics
-  c.botones = t.estado;
+  const clave = t.estado + t.dudas.length;
+  if (c.botones === clave) return;   // rehacerlos a cada vuelta se comería los clics
+  c.botones = clave;
   const pide = (que, metodo = 'POST') => () => fallar(api(`/api/trabajos/${t.id}${que}`, metodo).then(mirar));
   const quitar = boton('Quitar', pide('', 'DELETE'));
   quitar.title = 'Lo quita de aquí, pero los subtítulos se quedan';
   q('.grupo').replaceChildren(...(t.estado === 'cola' || marcha ? [boton('Cancelar', pide('/cancelar'))]
-    : t.estado === 'listo' ? [boton('Ver ▶', pide('/ver')), boton('Carpeta', pide('/carpeta')), ...(t.dudas.length ? [boton(`Dudas (${t.dudas.length})`, () => verDudas(t))] : []), quitar]
+    : t.estado === 'listo' ? [boton('Ver ▶', pide('/ver')), boton('Carpeta', pide('/carpeta')), ...(t.dudas.length ? [boton(`Dudas (${t.dudas.length})`, () => fallar(verDudas(t)))] : []), quitar]
     : [boton('Reintentar', pide('/reintentar')), quitar]));
 }
-function verDudas(t) {
-  const hora = s => [s / 3600, s / 60 % 60, s % 60].map(n => String(Math.floor(n)).padStart(2, '0')).join(':');
-  $('dudas').querySelector('p').textContent = t.dudas.some(d => d.por === 'oido') ? 'Aquí no estoy seguro de haber oído o traducido bien.' : 'Aquí no estoy seguro de haber traducido bien.';
-  $('dudas').querySelector('ol').replaceChildren(...t.dudas.map(d => { const l = crear('li'); l.append(crear('b', '', hora(d.t)), crear('span', '', d.texto)); return l; }));
+// ---- dudas: oír el trozo, corregirlo y guardarlo ----
+const sonido = new Audio();
+let dudosas, sonando, avisado;
+const hora = s => [s / 3600, s / 60 % 60, s % 60].map(n => String(Math.floor(n)).padStart(2, '0')).join(':');
+function decir(texto) {
+  const p = $('dudas').querySelector('.dice');
+  p.hidden = !texto;
+  p.firstElementChild.textContent = texto ?? '';
+}
+function callar() {
+  sonido.pause();
+  URL.revokeObjectURL(sonido.src);
+  if (sonando) sonando.textContent = '▶';
+  sonando = null;
+}
+sonido.onended = callar;
+async function oir(b, d) {
+  const era = sonando === b;
+  callar();
+  if (era) return;
+  sonando = b;
+  b.textContent = '…';
+  try {
+    const r = await fetch(`/api/trabajos/${dudosas}/oir?ini=${d.ini}&fin=${d.fin}`);
+    if (!r.ok) throw Error((await r.json().catch(() => null))?.error || 'Algo ha fallado.');
+    const trozo = await r.blob();
+    if (sonando !== b) return;   // mientras llegaba le ha dado a otro
+    sonido.src = URL.createObjectURL(trozo);
+    b.textContent = '■';
+    await sonido.play();
+  } catch (e) { if (sonando === b) { callar(); decir(e instanceof TypeError ? 'La app no responde. ¿Sigue abierta?' : e.message); } }
+}
+const tocados = () => [...$('dudas').querySelectorAll('textarea')].filter(x => x.value.trim() !== x.antes.texto);
+function filaDuda(d) {
+  const l = crear('li'), b = boton('▶', () => void oir(b, d)), caja = crear('div'), vale = boton('Está bien', async () => {
+    if (tocados().some(x => l.contains(x))) return decir('Esta la has cambiado: dale a Guardar.');
+    try { pintar(await api(`/api/trabajos/${dudosas}/dudas`, 'POST', { cambios: [], vistas: d.ts })); fuera(l); } catch (e) { decir(e.message); }
+  });
+  b.ariaLabel = `Oír ${hora(d.ini)}`;
+  l.ts = d.ts;
+  const arriba = crear('div', 'cabeza');
+  arriba.append(b, crear('b', '', hora(d.ini)), vale);
+  if (d.original) caja.append(crear('p', 'original', `He oído: ${d.original}`));
+  if (!d.textos.length) caja.append(crear('p', 'original', d.texto));
+  for (const x of d.textos) {
+    const c = crear('textarea');
+    Object.assign(c, { value: x.texto, antes: x, rows: 1, spellcheck: false, ariaLabel: `${x.nombre}, ${hora(d.ini)}`, oninput: () => { avisado = false; decir(); } });
+    if (d.textos.length > 1) caja.append(crear('small', '', x.nombre));
+    caja.append(c);
+  }
+  l.append(arriba, caja);
+  return l;
+}
+function fuera(l) {
+  if (l.contains(sonando)) callar();
+  l.remove();
+  if (!$('dudas').querySelector('li')) $('dudas').close();
+}
+async function verDudas(t) {
+  const lista = await api(`/api/trabajos/${t.id}/dudas`);
+  dudosas = t.id;
+  avisado = false;
+  $('dudas').querySelector('ol').replaceChildren(...lista.map(filaDuda));
+  $('guardar').disabled = !lista.some(d => d.textos.length);
+  decir($('guardar').disabled ? 'No encuentro los subtítulos, así que aquí no se pueden corregir.' : '');
   $('dudas').showModal();
 }
+$('guardar').onclick = async () => {
+  const van = tocados(), filas = [...new Set(van.map(x => x.closest('li')))];
+  if (!van.length) return decir('No has cambiado nada.');
+  $('guardar').disabled = true;
+  decir('Guardando…');
+  try {
+    pintar(await api(`/api/trabajos/${dudosas}/dudas`, 'POST', { cambios: van.map(x => ({ ...x.antes, antes: x.antes.texto, texto: x.value })), vistas: filas.flatMap(l => l.ts) }));
+    decir(van.length > 1 ? `Guardadas ${van.length}.` : 'Guardada.');
+    filas.forEach(fuera);
+  } catch (e) { decir(e.message); }
+  $('guardar').disabled = false;
+};
+function salirDudas(ev) {
+  ev.preventDefault();
+  if (tocados().length && !avisado) { avisado = true; return decir('Hay cambios sin guardar. Dale otra vez si quieres salir sin ellos.'); }
+  $('dudas').close();
+}
+$('salir').onclick = $('dudas').oncancel = salirDudas;
+$('dudas').onclose = callar;
+
 let reloj, activos = false;
 async function mirar() {
   clearTimeout(reloj);

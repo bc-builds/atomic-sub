@@ -18,11 +18,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from flask import Flask, abort, jsonify, request, send_file
+from flask import Flask, Response, abort, jsonify, request, send_file
 
 import actualizar
 import modelos
 import motor
+import subtitulos
 from idiomas import A_TRADUCIR, IDIOMAS, nombre
 from motor import Cancelado, ErrorUsuario
 
@@ -42,6 +43,7 @@ pool = ThreadPoolExecutor(max_workers=1)   # de uno en uno: cada uno ya usa toda
 archivos: dict[str, dict] = {}             # lo que has soltado. La página solo maneja su id, nunca la ruta
 trabajos: dict[str, dict] = {}
 cerrojo = threading.RLock()
+corrigiendo = threading.Lock()
 ventana = None
 novedades: list[str] = []                  # lo que ha cambiado desde la última vez, hasta que se enseña
 en_navegador = False                       # sin ventana propia
@@ -144,9 +146,10 @@ def limpiar_temporal():
     """Deja solo las fotos de la lista y las copias de lo que está pendiente."""
     queda = {f"{t['archivo']}.jpg" for t in trabajos.values()}
     queda |= {Path(archivos[t["archivo"]]["ruta"]).parent.name for t in trabajos.values() if t["estado"] in ACTIVOS and archivos[t["archivo"]]["subido"]}
+    con_dudas = {t["id"] for t in trabajos.values() if t["dudas"]}
     TEMPORAL.mkdir(parents=True, exist_ok=True)
     for f in TEMPORAL.iterdir():
-        if f.name in queda:
+        if f.name in queda or (f.suffix == ".srt" and f.name.split(".")[0] in con_dudas):
             continue
         if f.is_dir():
             shutil.rmtree(f, ignore_errors=True)
@@ -226,7 +229,7 @@ def comprobar_host():
 
 @app.after_request
 def cabeceras(r):
-    r.headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'"
+    r.headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; media-src blob:"
     r.headers["Cache-Control"] = "no-store"
     return r
 
@@ -453,6 +456,109 @@ def carpeta(id):
     else:
         lanzar(os.path.dirname(ruta))
     return "", 204
+
+
+# ---------- corregir las dudas ----------
+
+def srts_de(t):
+    """{idioma: .srt}. Si van dentro del vídeo, las copias que se guardaron al hacerlo."""
+    rutas = [Path(h) for h in t["hechos"] if h.endswith(".srt")] or sorted(TEMPORAL.glob(f"{t['id']}.*.srt"))
+    return {r.name.split(".")[-2]: r for r in rutas if r.is_file()}
+
+
+@app.get("/api/trabajos/<id>/dudas")
+def ver_dudas(id):
+    """Cada duda con lo que pone ahora mismo en los archivos. Si dos caen en el mismo subtítulo, van juntas."""
+    t = buscar(id)
+    srts = {i: motor.leer_srt(r) for i, r in srts_de(t).items()}
+    juntas = []
+    for d in t["dudas"]:
+        van = {i: subtitulos.en_rato(subs, d["t"], d.get("fin", d["t"])) for i, subs in srts.items()}
+        g = juntas[-1] if juntas else None
+        if g and any(set(van[i]) & set(g["van"][i]) for i in van):
+            g["ds"].append(d)
+            g["van"] = {i: sorted({*g["van"][i], *van[i]}) for i in van}
+        else:
+            juntas.append({"ds": [d], "van": van})
+    salen = []
+    for g in juntas:
+        ds, textos = g["ds"], []
+        for i, van in g["van"].items():
+            if van:
+                suyos = srts[i][van[0]:van[-1] + 1]
+                textos.append({"idioma": i, "nombre": nombre(i), "ini": suyos[0].ini, "fin": suyos[-1].fin, "texto": subtitulos.plano(suyos)})
+        salen.append({"ts": [d["t"] for d in ds], "ini": min([ds[0]["t"], *(x["ini"] for x in textos)]), "fin": max([ds[-1].get("fin", ds[-1]["t"] + 3), *(x["fin"] for x in textos)]),
+                      "texto": " ".join(d["texto"] for d in ds),
+                      "original": None if t["hablado"] in srts else " ".join(filter(None, (d.get("original") for d in ds))) or None, "textos": textos})
+    return jsonify(salen)
+
+
+@app.get("/api/trabajos/<id>/oir")
+def oir(id):
+    t = buscar(id)
+    a = archivos[t["archivo"]]
+    ini, fin = request.args.get("ini", type=float), request.args.get("fin", type=float)
+    if ini is None or fin is None or not 0 <= ini < fin < 1e6:
+        raise ErrorUsuario("Petición incorrecta.")
+    ruta = next((r for r in (a["ruta"], *t["hechos"]) if not r.endswith(".srt") and os.path.isfile(r)), None)
+    if not ruta:
+        raise ErrorUsuario("No puedo ponerte el sonido: la película ya no está donde estaba.")
+    return Response(motor.trozo(ruta, t["pista"], ini - .6, min(fin, ini + 30) + .6), mimetype="audio/wav")
+
+
+@app.post("/api/trabajos/<id>/dudas")
+def corregir_dudas(id):
+    """«cambios»: lo corregido, que va al archivo. «vistas»: las que ya no hace falta mirar."""
+    t, d = buscar(id), request.get_json()
+    cambios, vistas = d.get("cambios"), d.get("vistas")
+    if t["estado"] != "listo" or not isinstance(cambios, list) or not isinstance(vistas, list) or not all(
+            isinstance(c, dict) and all(isinstance(c.get(k), str) for k in ("idioma", "antes", "texto"))
+            and all(isinstance(c.get(k), (int, float)) for k in ("ini", "fin")) for c in cambios):
+        raise ErrorUsuario("Petición incorrecta.")
+    with corrigiendo:
+        rutas, nuevos = srts_de(t), {}
+        for c in cambios:
+            i = c["idioma"]
+            if i not in rutas:
+                raise ErrorUsuario("Los subtítulos ya no están: los has movido o borrado.")
+            nuevos[i] = subtitulos.corregir(nuevos[i] if i in nuevos else motor.leer_srt(rutas[i]), c["ini"], c["fin"], c["antes"], c["texto"][:2000])
+            if nuevos[i] is None:
+                raise ErrorUsuario("El archivo ha cambiado mientras tanto. Cierra esto y vuelve a abrir las dudas.")
+        try:
+            guardar_corregidos(t, rutas, nuevos)
+        except PermissionError:
+            raise ErrorUsuario("No me deja guardarlo. Si lo tienes abierto en el reproductor, ciérralo y vuelve a darle.")
+        t["dudas"] = [x for x in t["dudas"] if x["t"] not in vistas]
+        guardar()
+    return jsonify(publico(t))
+
+
+def guardar_corregidos(t, rutas, nuevos):
+    peli = next((Path(h) for h in t["hechos"] if h.endswith(".mkv")), None)
+    if not peli or not nuevos:
+        for i, subs in nuevos.items():
+            motor.escribir_srt(rutas[i], subs)
+        return
+    if not peli.is_file():
+        raise ErrorUsuario("El vídeo ya no está: lo has movido o borrado.")
+
+    def seguir():
+        if cerrando.is_set():
+            raise ErrorUsuario("Se está cerrando.")
+    # van dentro del vídeo: hay que rehacer la copia, y solo si sale entera se cambia por la de antes
+    orden = list(dict.fromkeys(t["hablado"] if i == "original" else i for i in t["idiomas"]))
+    medias = {i: TEMPORAL / f"{uuid.uuid4().hex}.srt" for i in nuevos}
+    copia = motor.hueco(peli.parent, f"{peli.stem} (corrigiendo)", ".mkv")
+    try:
+        for i, r in medias.items():
+            motor.escribir_srt(r, nuevos[i])
+        motor.meter_dentro(peli, [(i, medias.get(i, rutas[i])) for i in orden], copia, seguir, cambia=len(orden))
+        copia.replace(peli)
+        for i, r in medias.items():
+            r.replace(rutas[i])
+    finally:
+        for r in (copia, *medias.values()):
+            r.unlink(missing_ok=True)
 
 
 def lanzar(ruta):
