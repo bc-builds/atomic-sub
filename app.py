@@ -22,6 +22,7 @@ from flask import Flask, Response, abort, jsonify, request, send_file
 
 import actualizar
 import aprender
+import atomicplayer
 import modelos
 import motor
 import subtitulos
@@ -249,7 +250,7 @@ def inicio():
 @app.get("/api/estado")
 def estado():
     return jsonify(
-        app="atomic-sub", version=actualizar.instalada(), archivos=len(archivos), grafica=motor.hay_grafica(), faltaGrafica=motor.falta_nvidia(), novedades=novedades,
+        app="atomic-sub", player=atomicplayer.programa() is not None, version=actualizar.instalada(), archivos=len(archivos), grafica=motor.hay_grafica(), faltaGrafica=motor.falta_nvidia(), novedades=novedades,
         calidades=[{"id": c, "bytes": modelos.MODELOS[c][1], "bajado": modelos.bajado(c)} for c in CALIDADES],
         traductor={"bytes": modelos.MODELOS["traductor"][1], "bajado": modelos.bajado("traductor")},
         aTraducir=[{"id": i, "nombre": nombre(i)} for i in A_TRADUCIR],
@@ -437,15 +438,28 @@ def quitar(id):
     return "", 204
 
 
+def pelicula(id, solo_video=False):
+    t = buscar(id)
+    a = archivos[t["archivo"]]
+    ruta = next((h for h in t["hechos"] if h.endswith(".mkv")), t["hechos"][0] if a["subido"] and t["hechos"] and not solo_video else a["ruta"])
+    if not os.path.isfile(ruta):
+        raise ErrorUsuario("El archivo ya no está: lo has movido o borrado.")
+    return ruta
+
+
 @app.post("/api/trabajos/<id>/ver")
 def ver(id):
     """Abre la película con tu reproductor; el .srt lo coge él, que está al lado."""
-    t = buscar(id)
-    a = archivos[t["archivo"]]
-    ruta = next((h for h in t["hechos"] if h.endswith(".mkv")), t["hechos"][0] if a["subido"] and t["hechos"] else a["ruta"])
-    if not os.path.isfile(ruta):
-        raise ErrorUsuario("El archivo ya no está: lo has movido o borrado.")
-    lanzar(ruta)
+    lanzar(pelicula(id))
+    return "", 204
+
+
+@app.post("/api/trabajos/<id>/player")
+def en_player(id):
+    try:
+        atomicplayer.abrir(str(pelicula(id, solo_video=True)))
+    except OSError:
+        raise ErrorUsuario("No he podido abrir Atomic Player. ¿Sigue instalado?")
     return "", 204
 
 

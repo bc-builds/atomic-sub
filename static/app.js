@@ -212,7 +212,7 @@ function pintar(t) {
   const quitar = boton('Quitar', pide('', 'DELETE'));
   quitar.title = 'Lo quita de aquí, pero los subtítulos se quedan';
   q('.grupo').replaceChildren(...(t.estado === 'cola' || marcha ? [boton('Cancelar', pide('/cancelar'))]
-    : t.estado === 'listo' ? [boton('Ver ▶', pide('/ver')), boton('Carpeta', pide('/carpeta')), ...(t.dudas.length ? [boton(`Dudas (${t.dudas.length})`, () => fallar(verDudas(t)))] : []), quitar]
+    : t.estado === 'listo' ? [boton('Ver ▶', pide('/ver')), ...(sistema?.player ? [boton('Ver en Player', pide('/player'))] : []), boton('Carpeta', pide('/carpeta')), ...(t.dudas.length ? [boton(`Dudas (${t.dudas.length})`, () => fallar(verDudas(t)))] : []), quitar]
     : [boton('Reintentar', pide('/reintentar')), quitar]));
 }
 // ---- dudas: oír el trozo, corregirlo y guardarlo ----
