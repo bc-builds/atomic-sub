@@ -641,11 +641,24 @@ def main():
     except KeyboardInterrupt:
         pass
     cerrando.set()
-    pool.shutdown(cancel_futures=True)   # deja apuntado lo que esté a medias
+    pool.shutdown(wait=False, cancel_futures=True)
+    fin = time.monotonic() + 3   # lo que toca archivos para enseguida; escuchar puede tardar, y ya va apuntado
+    while (a_medias := [t for t in trabajos.values() if t["estado"] == "marcha"]) and time.monotonic() < fin:
+        time.sleep(.1)
+    for t in a_medias:
+        t["estado"] = "cola"
+    if a_medias and (apuntar := motor.apuntar_ya):
+        try:
+            apuntar()
+        except OSError as e:
+            print(f"No he podido apuntar por dónde iba: {e!r}", flush=True)
     guardar()
     limpiar_temporal()
     servidor.close()
     actualizar.al_cerrar(reinicio.is_set())
+    if a_medias:
+        sys.stdout.flush()
+        os._exit(0)   # si no, Python esperaría a que acabe el trozo que está escuchando
 
 
 if __name__ == "__main__":

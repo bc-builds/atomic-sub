@@ -180,7 +180,7 @@ try {
   $iba = (Ultimo).porcentaje
   if ((Ultimo).estado -ne 'marcha') { throw 'Ha acabado antes de tiempo: alarga la prueba' }
   (Ventana).CloseMainWindow() | Out-Null
-  Esperar 'a la segunda se cierra' 60 { -not (Proceso) }
+  Esperar 'a la segunda se cierra, y rapido' 8 { -not (Proceso) }
   Abrir
   if ((Lista).Count -ne 3) { throw 'Ha perdido la lista' }
   Esperar 'sigue sola' 60 { (Ultimo).fase -eq 'escuchando' -or (Ultimo).estado -eq 'listo' }

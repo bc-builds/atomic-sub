@@ -226,8 +226,12 @@ def _clave(ruta, pista, habla, calidad):
     return hashlib.sha256(f"{Path(ruta).resolve()}|{s.st_size}|{s.st_mtime_ns}|{pista}|{habla}|{calidad}".encode()).hexdigest()[:32]
 
 
+apuntar_ya = None   # mientras escucha: deja apuntado por dónde va, para cuando hay que cerrar sin esperar
+
+
 def escuchar(ruta, pista, canales, habla, calidad, avisar, seguir):
     """(idioma, frases). avisar(fase, porcentaje, texto) cuenta cómo va."""
+    global apuntar_ya
     guardado = OIDOS / (_clave(ruta, pista, habla, calidad) + ".json")
     try:
         d = json.loads(guardado.read_text(encoding="utf-8"))
@@ -261,12 +265,15 @@ def escuchar(ruta, pista, canales, habla, calidad, avisar, seguir):
     OIDOS.mkdir(parents=True, exist_ok=True)
 
     def apuntar():
+        if hasta <= desde:
+            return
         nuevo = medio.with_suffix(".tmp")
         nuevo.write_text(json.dumps({"idioma": info.language, "hasta": hasta, "palabras": [[p.ini, p.fin, p.texto] for p in palabras]},
                                     ensure_ascii=False), encoding="utf-8")
         nuevo.replace(medio)
 
     avisar("escuchando", 100 * desde / dura, None)
+    apuntar_ya = apuntar
     try:
         for t in trozos:
             seguir()
@@ -276,13 +283,14 @@ def escuchar(ruta, pista, canales, habla, calidad, avisar, seguir):
                     palabras.append(Palabra(round(ini, 2), round(min(fin, ini + 2), 2), p.word))
             hasta = desde + float(t.end)
             avisar("escuchando", min(100 * hasta / dura, 100), t.text.strip())
-            if time.monotonic() - visto > 20:
+            if time.monotonic() - visto > 5:
                 visto = time.monotonic()
                 apuntar()
     except Cancelado:
-        if hasta > desde:
-            apuntar()
+        apuntar()
         raise
+    finally:
+        apuntar_ya = None
     del m, trozos, audio
     gc.collect()
     frases = subtitulos.frases(palabras)
