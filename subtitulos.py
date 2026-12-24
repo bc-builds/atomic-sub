@@ -2,6 +2,7 @@
 import math
 import re
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 
 LINEA = 42            # letras por línea; en chino, japonés y coreano, la mitad
 MAX_SEG = 7.0         # lo que aguanta un subtítulo en pantalla
@@ -43,6 +44,12 @@ def unir(palabras):
 
 def seguridad(palabras):
     return sum(p.seg for p in palabras) / max(len(palabras), 1)
+
+
+def nombre_dudoso(palabras, menos=.5):
+    """¿Hay un nombre propio (con mayúscula, sin empezar frase) que no se ha oído claro?"""
+    return any(re.match(r"\W*[^\W\d_]", p.texto) and p.texto.strip("\"'“‘«¿¡-– ")[:1].isupper() and len(p.texto.strip()) > 2 and p.seg < menos
+               and not FIN.search(antes.texto) for antes, p in zip(palabras, palabras[1:]))
 
 
 def en_bucle(texto):
@@ -177,6 +184,38 @@ def en_lineas(texto):
     cortes = [i for i in cortes if max(len(texto[:i].strip()), len(texto[i:])) <= m] or cortes
     c = min(cortes, key=lambda i: max(len(texto[:i].strip()), len(texto[i:])) - 5 * _gusto(texto[:i]))
     return texto[:c].strip() + "\n" + texto[c:].strip()
+
+
+def solo_nombres(frase, otra, nombres, llano):
+    """La misma frase, cambiando solo lo que en la otra escucha es uno de esos nombres y se le parece."""
+    a, b, cambios = [llano(p.texto) for p in frase], [llano(p.texto) for p in otra], []
+    parecido = lambda x, y: SequenceMatcher(None, "".join(x), "".join(y)).ratio()
+    for que, a1, a2, b1, b2 in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        i = b1
+        while que == "replace" and i < b2:
+            j = i
+            while j < b2 and len(b[j]) > 2 and b[j] in nombres:
+                j += 1
+            if j > i:   # b[i:j] es el nombre: a ver qué palabras de antes eran eso
+                sitios = [(parecido(a[x:y], b[i:j]), x, y) for x in range(a1, a2) for y in range(x + 1, min(a2, x + j - i + 1) + 1)]
+                nota, x, y = max(sitios)
+                if nota >= .45 and a[x:y] != b[i:j]:
+                    cambios.append((x, y, i, j))
+                    a1 = y
+                if a1 >= a2:
+                    break
+            i = max(j, i + 1)
+    salen, va = [], 0
+    for x, y, i, j in cambios:   # con los tiempos de siempre y los signos que llevara alrededor
+        texto = re.sub(r"^\W+|\W+$", "", "".join(p.texto for p in otra[i:j]))
+        delante, detras = re.match(r"\W*", frase[x].texto)[0], re.search(r"[^\w\s]*$", frase[y - 1].texto)[0]
+        seg = max(seguridad(frase[x:y]), seguridad(otra[i:j]))
+        nuevas = repartir(delante + texto + detras, frase[x].ini, frase[y - 1].fin)
+        for p in nuevas:
+            p.seg = seg
+        salen += frase[va:x] + nuevas
+        va = y
+    return salen + frase[va:]
 
 
 # ---------- los que ya trae la película ----------

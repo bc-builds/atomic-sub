@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 from flask import Flask, Response, abort, jsonify, request, send_file
 
 import actualizar
+import aprender
 import modelos
 import motor
 import subtitulos
@@ -69,7 +70,8 @@ def registrar(ruta, subido=False):
 
 
 def ficha(a):
-    return {k: a.get(k) for k in ("id", "nombre", "bytes", "duracion", "pistas", "elegida", "subs", "sub", "video", "foto")}
+    return {**{k: a.get(k) for k in ("id", "nombre", "bytes", "duracion", "pistas", "elegida", "subs", "sub", "video", "foto")},
+            "nombres": aprender.nombres(a["nombre"])}
 
 
 def registrar_varios(rutas):
@@ -102,7 +104,7 @@ def donde_guardar(a):
 
 # ---------- trabajos ----------
 
-GUARDA = ("id", "archivo", "pista", "sub", "habla", "idiomas", "calidad", "dentro", "estado", "error", "hablado", "traia", "hechos", "segundos", "caidas", "dudas")
+GUARDA = ("id", "archivo", "pista", "sub", "habla", "idiomas", "calidad", "dentro", "estado", "error", "hablado", "traia", "hechos", "segundos", "caidas", "dudas", "nombres")
 
 
 def hay_activos():
@@ -126,7 +128,7 @@ def recuperar():
     """Vuelve a poner la lista de la última vez. Lo que quedó a medias sigue solo."""
     try:
         for d in json.loads(COLA.read_text(encoding="utf-8")):
-            t = {"dudas": [], **{k: d[k] for k in GUARDA if k in d}, "fase": None, "porcentaje": None, "restante": None, "texto": None, "cancelar": False, "turno": ""}
+            t = {"dudas": [], "nombres": [], **{k: d[k] for k in GUARDA if k in d}, "fase": None, "porcentaje": None, "restante": None, "texto": None, "cancelar": False, "turno": ""}
             archivos[d["a"]["id"]] = d["a"]
             trabajos[t["id"]] = t
     except (OSError, ValueError, KeyError, TypeError) as e:
@@ -388,6 +390,9 @@ def crear():
     t = {"id": uuid.uuid4().hex, "archivo": a["id"], "pista": pista, "sub": sub, "habla": habla, "idiomas": idiomas_, "calidad": d["calidad"],
          "dentro": bool(d.get("dentro"))}
     t["caidas"] = 0
+    if isinstance(d.get("nombres"), str):   # lo que hay en la casilla manda: también para quitar los que sobren
+        aprender.poner_nombres(a["nombre"], re.split(r"[,;\n]", d["nombres"][:2000]))
+    t["nombres"] = aprender.nombres(a["nombre"])
     encolar(t)
     with cerrojo:
         trabajos[t["id"]] = t
@@ -528,9 +533,32 @@ def corregir_dudas(id):
             guardar_corregidos(t, rutas, nuevos)
         except PermissionError:
             raise ErrorUsuario("No me deja guardarlo. Si lo tienes abierto en el reproductor, ciérralo y vuelve a darle.")
+        aprendidos = aprender_de(t, cambios)
         t["dudas"] = [x for x in t["dudas"] if x["t"] not in vistas]
         guardar()
-    return jsonify(publico(t))
+    return jsonify({**publico(t), "aprendidos": aprendidos})
+
+
+def aprender_de(t, cambios):
+    """Se queda con los nombres y las traducciones que has corregido. Devuelve los nombres, para decirlo."""
+    archivo = archivos[t["archivo"]]["nombre"]
+    nuevos = []
+    try:
+        for c in cambios:
+            texto = " ".join(c["texto"].split())
+            nuevos += aprender.nombres_nuevos(c["antes"], texto)
+            # la frase entera y sola en su subtítulo: si no, no se sabe qué trozo traduce a cuál
+            d = next((d for d in t["dudas"] if d.get("original") and d["texto"] == c["antes"] and len(d["original"]) < 300), None)
+            if d and texto and c["idioma"] != t["hablado"]:
+                aprender.apuntar_frase(t["hablado"], c["idioma"], d["original"], texto)
+        tenia = aprender.nombres(archivo)
+        nuevos = [n for n in aprender.limpiar(nuevos) if aprender.llano(n) not in map(aprender.llano, tenia)]
+        if nuevos:
+            aprender.poner_nombres(archivo, nuevos + tenia)
+    except OSError as e:   # lo corregido ya está guardado: por esto no se falla
+        print(f"No he podido apuntar lo aprendido: {e!r}", flush=True)
+        return []
+    return nuevos
 
 
 def guardar_corregidos(t, rutas, nuevos):

@@ -97,6 +97,13 @@ function pintarFicha() {
   const idi = dicho.has('calidad') ? dicho.getAll('idiomas') : recuerdo('idiomas', ['es']), cal = antes('calidad') ?? recuerdo('calidad', 'buena');
   form.append(fh, grupo('Subtítulos en', ...sistema.aTraducir.map(i => opcion('checkbox', 'idiomas', i.id, i.nombre, idi.includes(i.id))),
     opcion('checkbox', 'idiomas', 'original', 'El que hablen', idi.includes('original'))));
+  const sabidos = [...new Set(tanda.flatMap(a => a.nombres))], casilla = crear('input');
+  const escritos = antes('nombres')?.split(',').map(x => x.trim()).filter(Boolean) ?? [];   // al soltar más, se suman los que ya se sabían de esas
+  Object.assign(casilla, { type: 'text', name: 'nombres', maxLength: 2000, autocomplete: 'off', spellcheck: false, ariaLabel: 'Nombres que salen, separados por comas',
+    defaultValue: [...new Set([...escritos, ...sabidos])].join(', ') });
+  const fn = crear('fieldset');
+  fn.append(crear('legend', '', 'Nombres que salen (si quieres)'), casilla, crear('p', 'nota', 'Personajes y sitios, con comas. Así los oigo mejor. Los que corrijas en «Dudas» me los apunto.'));
+  form.append(fn);
   const gc = grupo('Calidad', ...sistema.calidades.map(c => opcion('radio', 'calidad', c.id, NOMBRES[c.id], c.id === cal))), nota = crear('p', 'nota');
   gc.append(nota);
   const dentro = crear('label', 'marca'), marca = crear('input');
@@ -113,7 +120,7 @@ function pintarFicha() {
     const deSubs = d.get('fuente')?.startsWith('s'), pista = deSubs && uno ? uno.subs[+d.get('fuente').slice(1)] : null;
     const sinOir = deSubs && (uno || legibles.length === tanda.length);
     if (audio) audio.hidden = sinOir;
-    gc.hidden = sinOir;
+    gc.hidden = fn.hidden = sinOir;
     fh.hidden = sinOir && !(pista && !pista.idioma);
     lh.textContent = pista ? 'En qué idioma están' : 'En qué idioma hablan';
     habla.options[0].text = pista ? 'Elígelo' : 'Lo adivino yo';
@@ -134,12 +141,15 @@ function pintarFicha() {
     recordar('idiomas', idiomas); recordar('calidad', calidad); recordar('dentro', d.has('dentro'));
     vaciar();
     avisar();
+    // en una tanda de varias series, a cada una lo que se escribió, menos lo que ya se sabía que era de otra
+    const puestos = d.get('nombres').split(',').map(x => x.trim()).filter(Boolean), sinOir = fn.hidden;
+    const nombresDe = a => puestos.filter(x => a.nombres.includes(x) || !sabidos.includes(x)).join(', ');
     for (const a of van) {
       const pista = uno ? Number(d.get('pista') ?? a.elegida) : a.pistas.find(p => d.get('pista') && p.idioma === d.get('pista'))?.n ?? a.elegida;
       const f = d.get('fuente'), suya = a.subs[a.sub]?.idioma;
       // en una tanda, «el que hablen» obliga a escuchar las que solo traigan otro idioma
       const sub = !f || f === 'oir' ? null : uno ? +f.slice(1) : idiomas.includes('original') && suya !== a.pistas[pista].idioma ? null : a.sub;
-      await fallar(api('/api/trabajos', 'POST', { archivo: a.id, pista, sub, habla: d.get('habla'), idiomas, calidad, dentro: d.has('dentro') }));
+      await fallar(api('/api/trabajos', 'POST', { archivo: a.id, pista, sub, habla: d.get('habla'), idiomas, calidad, dentro: d.has('dentro'), nombres: sinOir ? undefined : nombresDe(a) }));
     }
     await mirar();
     $('trabajos').lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -181,7 +191,7 @@ function frase(t) {
   if (t.estado === 'cancelado') return 'Cancelado';
   if (t.estado === 'error') return t.error;
   if (t.estado === 'listo') return `Listo en ${dura(t.segundos)} / ${t.traia ? 'de los que traía en' : 'hablan en'} ${t.hablado.toLowerCase()} / ${t.hechos.map(h => h.endsWith('.mkv') ? 'copia .mkv' : h.split('.').slice(-2).join('.')).join(', ')} en «${t.carpeta}»`;
-  const que = { preparando: 'Preparando el sonido…', sacando: 'Sacando los subtítulos que trae…', grafica: 'Bajando lo de tu gráfica NVIDIA, solo esta vez', bajando: 'Bajando el modelo, solo esta vez', escuchando: 'Escuchando', repasando: 'Repasando lo dudoso', traduciendo: 'Traduciendo', guardando: 'Guardando…' }[t.fase] ?? 'Preparando…';
+  const que = { preparando: 'Preparando el sonido…', sacando: 'Sacando los subtítulos que trae…', grafica: 'Bajando lo de tu gráfica NVIDIA, solo esta vez', bajando: 'Bajando el modelo, solo esta vez', escuchando: 'Escuchando', repasando: 'Repasando lo dudoso', nombres: 'Buscando los nombres', traduciendo: 'Traduciendo', guardando: 'Guardando…' }[t.fase] ?? 'Preparando…';
   return que + (t.restante ? ` / quedan ${dura(t.restante)}` : '');
 }
 function pintar(t) {
@@ -278,9 +288,12 @@ $('guardar').onclick = async () => {
   $('guardar').disabled = true;
   decir('Guardando…');
   try {
-    pintar(await api(`/api/trabajos/${dudosas}/dudas`, 'POST', { cambios: van.map(x => ({ ...x.antes, antes: x.antes.texto, texto: x.value })), vistas: filas.flatMap(l => l.ts) }));
-    decir(van.length > 1 ? `Guardadas ${van.length}.` : 'Guardada.');
+    const r = await api(`/api/trabajos/${dudosas}/dudas`, 'POST', { cambios: van.map(x => ({ ...x.antes, antes: x.antes.texto, texto: x.value })), vistas: filas.flatMap(l => l.ts) });
+    pintar(r);
+    const dicho = [van.length > 1 ? `Guardadas ${van.length}.` : 'Guardada.', r.aprendidos.length && `Me apunto para la próxima: ${r.aprendidos.join(', ')}.`].filter(Boolean).join(' ');
+    decir(dicho);
     filas.forEach(fuera);
+    if (!$('dudas').open && r.aprendidos.length) avisar(dicho);
   } catch (e) { decir(e.message); }
   $('guardar').disabled = false;
 };

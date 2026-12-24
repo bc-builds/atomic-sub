@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 import wave
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import av
@@ -18,6 +19,7 @@ import ctranslate2
 import imageio_ffmpeg
 import numpy as np
 
+import aprender
 import modelos
 import subtitulos
 from idiomas import IDIOMAS, de_etiqueta, nombre, tres_letras
@@ -274,8 +276,70 @@ def repasar(m, audio, idioma, palabras, avisar, seguir):
 apuntar_ya = None   # mientras escucha: deja apuntado por dónde va, para cuando hay que cerrar sin esperar
 
 
-def escuchar(ruta, pista, canales, habla, calidad, avisar, seguir):
-    """(idioma, frases). avisar(fase, porcentaje, texto) cuenta cómo va."""
+def escuchar(ruta, pista, canales, habla, calidad, avisar, seguir, nombres=()):
+    """(idioma, frases). avisar(fase, porcentaje, texto) cuenta cómo va. «nombres»: los propios que se sabe que salen."""
+    cargado = []
+    idioma, frases = _escuchar(ruta, pista, canales, habla, calidad, avisar, seguir, cargado)
+    if not nombres or not any(_suenan(f, nombres) for f in frases):
+        return idioma, frases
+    if not cargado:   # ya se había escuchado otro día
+        carpeta = modelos.traer(calidad, lambda p: avisar("bajando", p, None), seguir)
+        avisar("preparando", None, None)
+        preparar_grafica(avisar, seguir)
+        cargado[:] = _cargar_oido(carpeta), sacar_audio(ruta, pista, canales, seguir)
+    return idioma, oir_nombres(*cargado, idioma, frases, nombres, avisar, seguir)
+
+
+def _suenan(frase, nombres):
+    """[(parecido, nombre)] de los que podrían estar mal oídos en esta frase."""
+    salen = []
+    llanos = [aprender.llano(p.texto) for p in frase]
+    for x in nombres:
+        q, k, mejor = aprender.llano(x), len(x.split()), 0
+        for i in range(len(frase)):
+            for j in range(i + max(1, k - 1), min(len(frase), i + k + 1) + 1):
+                t = "".join(llanos[i:j])
+                if t == q:   # este ya está bien
+                    mejor = 0
+                    break
+                if abs(len(t) - len(q)) <= max(len(q) * .6, 2):
+                    r = SequenceMatcher(None, t, q).ratio()
+                    if r >= .75 or (r >= .55 and min(p.seg for p in frase[i:j]) < .6):
+                        mejor = max(mejor, r)
+            else:
+                continue
+            break
+        if mejor:
+            salen.append((mejor, x))
+    return salen
+
+
+def oir_nombres(m, audio, idioma, frases, nombres, avisar, seguir):
+    """Vuelve a oír, diciéndole los nombres, solo las frases donde algo se les parece. Y de ahí coge el nombre y nada más:
+    si se le dicen desde el principio acierta los nombres, pero a veces se salta frases enteras (medido)."""
+    van = sorted(((max(r for r, _ in s), i, s) for i, f in enumerate(frases) if (s := _suenan(f, nombres))), reverse=True)
+    van = van[:max(20, int(len(audio) / RITMO / 60))]
+    frases = list(frases)
+    for n, (_, i, suenan) in enumerate(van):
+        seguir()
+        avisar("nombres", 100 * n / len(van), None)
+        f = frases[i]
+        de, a = max(f[0].ini - .4, 0), f[-1].fin + .4
+        trozos, _ = m.transcribe(audio[int(de * RITMO):int(a * RITMO)], language=idioma, beam_size=5, word_timestamps=True, vad_filter=False,
+                                 condition_on_previous_text=False, temperature=0, hotwords=", ".join(x for _, x in suenan))
+        otra = [Palabra(round(de + float(p.start), 2), round(de + float(p.end), 2), p.word, round(float(p.probability), 2))
+                for t in trozos for p in t.words or [] if p.word.strip()]
+        frases[i] = subtitulos.solo_nombres(f, otra, [aprender.llano(y) for _, x in suenan for y in x.split()], aprender.llano)
+    return frases
+
+
+def _cargar_oido(carpeta):
+    from faster_whisper import WhisperModel
+    return _cargar(lambda d, t: WhisperModel(str(carpeta), device=d, compute_type=t, cpu_threads=HILOS, local_files_only=True),
+                   lambda m: m.detect_language(np.zeros(RITMO, np.float32)))
+
+
+def _escuchar(ruta, pista, canales, habla, calidad, avisar, seguir, cargado):
     global apuntar_ya
     guardado = OIDOS / (_clave(ruta, pista, habla, calidad) + ".json")
     try:
@@ -295,9 +359,7 @@ def escuchar(ruta, pista, canales, habla, calidad, avisar, seguir):
     audio = sacar_audio(ruta, pista, canales, seguir)
     seguir()
 
-    from faster_whisper import WhisperModel
-    m = _cargar(lambda d, t: WhisperModel(str(carpeta), device=d, compute_type=t, cpu_threads=HILOS, local_files_only=True),
-                lambda m: m.detect_language(np.zeros(RITMO, np.float32)))
+    m = _cargar_oido(carpeta)
     seguir()
     dura, hasta, visto = len(audio) / RITMO, desde, time.monotonic()
     trozos, info = ((), None) if idioma and dura - desde < .5 else m.transcribe(
@@ -340,8 +402,7 @@ def escuchar(ruta, pista, canales, habla, calidad, avisar, seguir):
         raise
     finally:
         apuntar_ya = None
-    del m, trozos, audio
-    gc.collect()
+    cargado[:] = m, audio
     # con menos seguridad que esto casi siempre es inventado: mejor un hueco que una mentira
     frases = [f for f in subtitulos.frases(palabras) if subtitulos.seguridad(f) >= INVENTADO]
     if not frases:
@@ -371,7 +432,7 @@ def traducir(frases, de, idiomas_, avisar, seguir):
     orden = sorted(unicos, key=len)          # los parecidos de largo juntos: va bastante más rápido
     salen, malas, total, hecho = {}, set(), len(unicos) * len(idiomas_), 0
     for a in idiomas_:
-        hechas = {}
+        hechas, sabida = {}, aprender.frases_sabidas(de, a)
         for i in range(0, len(orden), TANDA):
             seguir()
             tanda = orden[i:i + TANDA]
@@ -383,7 +444,9 @@ def traducir(frases, de, idiomas_, avisar, seguir):
                 # de las cuatro mejores, la primera que no huela mal
                 opciones = [re.sub(r"^[-–—]\s*", "", sp.decode([sp.token_to_id(p) for p in h], skip_special_tokens=True).strip()) for h in r.hypotheses]
                 hechas[x] = min(opciones, key=lambda o: subtitulos.faltas(x, o)) or x
-                if subtitulos.faltas(x, hechas[x]) > 1:
+                if suya := sabida(x):   # así lo dejaste tú la última vez
+                    hechas[x] = suya
+                elif subtitulos.faltas(x, hechas[x]) > 1:
                     malas.add(x)
             hecho += len(tanda)
             avisar("traduciendo", 100 * hecho / total, hechas[tanda[-1]])
@@ -395,7 +458,7 @@ def dudas(frases, malas, traducidas):
     """[{t, texto, por}]: lo que conviene mirar, con su segundo. «texto» es lo que va a salir en pantalla."""
     salen = []
     for i, (f, g) in enumerate(zip(frases, traducidas)):
-        por = "oido" if subtitulos.seguridad(f) < DUDOSO else "traduccion" if i in malas else None
+        por = "oido" if subtitulos.seguridad(f) < DUDOSO or subtitulos.nombre_dudoso(f) else "traduccion" if i in malas else None
         if por:
             salen.append({"t": f[0].ini, "fin": f[-1].fin, "texto": subtitulos.unir(g)[:200], "por": por,
                           "original": None if g is f else subtitulos.unir(f)[:300]})
@@ -524,7 +587,8 @@ def subtitular(ruta, a, t, carpeta, avisar, seguir):
         hablado, listas, dudosas = trae
     else:
         # si los que traía no valen, el idioma que se dijo era el de ellos, no el del audio
-        hablado, frases = escuchar(ruta, t["pista"], a["pistas"][t["pista"]]["canales"], t["habla"] if t["sub"] is None else None, t["calidad"], avisar, seguir)
+        hablado, frases = escuchar(ruta, t["pista"], a["pistas"][t["pista"]]["canales"], t["habla"] if t["sub"] is None else None, t["calidad"], avisar, seguir, t.get("nombres") or ())
+        gc.collect()   # el oído, fuera de la memoria antes de traer al traductor
         faltan = [i for i in dict.fromkeys(idiomas_) if i not in ("original", hablado)]
         hechas, malas = traducir(frases, hablado, faltan, avisar, seguir) if faltan else ({}, [])
         listas = {i: subtitulos.montar(f) for i, f in {hablado: frases, **hechas}.items()}

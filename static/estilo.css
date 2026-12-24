@@ -20,7 +20,8 @@ legend { padding: 0; font-size: 13px; margin-bottom: 8px; }
 .ficha .opciones span { padding: 7px 12px; }
 .ficha .opciones label:hover span { text-decoration: underline; text-underline-offset: 4px; }
 .ficha .marca { font-size: 13px; margin: -6px 0 12px; }
-.ficha .lleno { width: 100%; }
+.ficha .lleno, .ficha input[type=text] { width: 100%; }
+.ficha input[type=text] { font-size: 13px; }
 .nota { margin: 8px 0 0; font-size: 12px; }
 /* desplegable propio: el del sistema mete grises y azules */
 select, ::picker(select) { appearance: base-select; }

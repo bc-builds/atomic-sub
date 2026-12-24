@@ -56,12 +56,13 @@ Con el repositorio clonado no se toca nada: ahí se actualiza con `git pull`.
 - Traduce frase a frase, sin ver la escena: a veces falla en el tú/usted, el género, los chistes y las frases hechas.
 - Con gente hablando a la vez, música encima o susurros se le escapan cosas. Las canciones, a ratos.
 - Lo que no ha oído claro lo escucha otra vez; si sigue dudando te lo dice en «Dudas»: ahí oyes el trozo, lo corriges y se guarda en el archivo. Lo que casi seguro es inventado no lo pone.
+- Los nombres propios los oye mal: escríbelos en «Nombres que salen». Se los guarda para toda la serie, y se apunta los que corrijas en «Dudas», igual que tus traducciones. Todo en `aprendido.json`, en tu ordenador.
 - Si adivina mal el idioma, díselo en «En qué idioma hablan».
 
 ## Por dentro
 
 `app.py` (ventana, cola y API), `motor.py` (escuchar, traducir y guardar), `subtitulos.py` (cortar y cuadrar los tiempos),
-`modelos.py` (bajar los modelos), `windows/` (instalador; sus pantallas salen de `windows/arte/generar.js`), `static/` (interfaz; `base.css` es la misma de Atomic Convert y Atomic Elo).
+`aprender.py` (lo que aprende de tus correcciones), `modelos.py` (bajar los modelos), `windows/` (instalador; sus pantallas salen de `windows/arte/generar.js`), `static/` (interfaz; `base.css` es la misma de Atomic Convert y Atomic Elo).
 
     .venv/bin/python -m unittest discover test
 
