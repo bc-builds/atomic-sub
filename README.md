@@ -24,6 +24,7 @@ y los subtítulos van a `Descargas/Atomic Sub`.
   reproductores los cogen solos. Nunca pisa un archivo que ya exista.
 - «Meterlos dentro» hace además una copia `.mkv` con los subtítulos dentro, sin recomprimir la imagen.
 - Si la película trae varios audios, marca el que parece el original. Se puede cambiar.
+- En Windows, con el instalador: clic derecho en el vídeo → **Subtitular con Atomic Sub** (en Windows 11, dentro de «Mostrar más opciones»).
 - Se pueden soltar varias a la vez: van en cola, de una en una.
 - Lo ya escuchado se guarda: pedir luego otro idioma solo tarda lo que tarde en traducir.
 

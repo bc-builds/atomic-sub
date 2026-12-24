@@ -44,6 +44,19 @@ Source: "..\paquete\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs
 Name: "{autoprograms}\Atomic Sub"; Filename: "{app}\python\Atomic Sub.exe"; Parameters: "-I ""{app}\escritorio.py"""; WorkingDir: "{app}"; IconFilename: "{app}\icono.ico"; AppUserModelID: "AtomicSub.App"
 Name: "{autodesktop}\Atomic Sub"; Filename: "{app}\python\Atomic Sub.exe"; Parameters: "-I ""{app}\escritorio.py"""; WorkingDir: "{app}"; IconFilename: "{app}\icono.ico"; AppUserModelID: "AtomicSub.App"; Check: QuiereIcono
 
+[Registry]
+; clic derecho en un vídeo o un audio: «Subtitular con Atomic Sub». Los .ts no, que también son de TypeScript
+#dim Ext[21] {"mkv", "mp4", "avi", "mov", "m4v", "webm", "wmv", "flv", "mpg", "mpeg", "m2ts", "mts", "ogv", "3gp", "mp3", "m4a", "wav", "flac", "ogg", "opus", "aac"}
+#define I
+#sub Menu
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.{#Ext[I]}\shell\AtomicSub"; ValueType: string; ValueData: "Subtitular con Atomic Sub"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.{#Ext[I]}\shell\AtomicSub"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\icono.ico"
+; sin esto, Windows lo esconde al marcar más de 15
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.{#Ext[I]}\shell\AtomicSub"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.{#Ext[I]}\shell\AtomicSub\command"; ValueType: string; ValueData: """{app}\python\Atomic Sub.exe"" -I ""{app}\escritorio.py"" ""%1"""
+#endsub
+#for {I = 0; I < DimOf(Ext); I++} Menu
+
 [Run]
 Filename: "{app}\python\Atomic Sub.exe"; Parameters: "-I ""{app}\escritorio.py"""; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,Atomic Sub}"; Flags: nowait postinstall skipifsilent
 ; «Reiniciar ahora» en la app: se actualiza sin preguntar y se vuelve a abrir

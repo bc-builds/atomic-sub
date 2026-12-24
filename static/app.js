@@ -227,4 +227,11 @@ void mirarNovedad();
 setInterval(mirarNovedad, 60e3);
 
 $('elegir').disabled = true;
-fallar(api('/api/estado').then(s => { sistema = s; $('elegir').disabled = false; return mirar(); }));
+fallar(api('/api/estado').then(s => { sistema = s; $('elegir').disabled = false; void recoger(); return mirar(); }));
+
+// ---- lo que llega del clic derecho en el Explorador ----
+async function recoger() {
+  const van = await api('/api/entrantes', 'POST', {}).catch(() => []);
+  if (van.length) { recibir(van); $('fichas').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+  setTimeout(recoger, 1000);
+}

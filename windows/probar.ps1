@@ -70,6 +70,22 @@ try {
   if (@(Proceso).Count -ne 1) { throw 'Abrirla dos veces la duplica' }
   Write-Host 'ok: abrirla dos veces no la duplica'
 
+  # --- clic derecho en el Explorador, con la app abierta
+  $pelis = New-Item -ItemType Directory -Force "$env:TEMP\Mis pelis"
+  $ff = (Get-ChildItem "$app\python\Lib\site-packages\imageio_ffmpeg\binaries\*.exe").FullName
+  foreach ($n in 'uno', 'dos con espacios', 'tres') { & $ff -v error -y -f lavfi -i testsrc2=s=640x360:r=12 -i $flac -shortest "$pelis\$n.mkv" }
+  $carpeta = (New-Object -ComObject Shell.Application).NameSpace($pelis.FullName)
+  function ClicDerecho($n) {
+    $v = @($carpeta.ParseName($n).Verbs() | Where-Object { $_.Name -replace '&' -eq 'Subtitular con Atomic Sub' })
+    if ($v.Count -ne 1) { throw "En el menu de $n sale $($v.Count) veces" }
+    $v[0].DoIt()
+  }
+  $habia = (Estado).archivos
+  ClicDerecho 'dos con espacios.mkv'
+  Esperar 'el clic derecho llega a la app abierta' 30 { (Estado).archivos -eq $habia + 1 }
+  Start-Sleep 3; Captura '7-clic-derecho'
+  if (@(Proceso).Count -ne 1) { throw 'El clic derecho deja otra copia' }
+
   Esperar 'baja la version nueva sola' 60 { (Invoke-RestMethod "$url/api/novedad").version -eq '99.0.1' }
   Remove-Item $escritorio; $antes = (Proceso).Id
   Api novedad @{} | Out-Null
@@ -83,6 +99,15 @@ try {
   Esperar 'al cerrar la ventana se actualiza por detras' 120 { (Test-Path $app\python) -and (Get-Item $app\python).CreationTime -ne $fecha -and -not (Get-Process instalador* -ErrorAction SilentlyContinue) }
   if (Proceso) { throw 'Al cerrarla se ha vuelto a abrir' }
   if (-not (Test-Path $menu)) { throw 'Ha perdido el acceso directo' }
+
+  # --- clic derecho en varias a la vez, con la app cerrada
+  $env:ATOMIC_SUB_VERSIONES = 'http://127.0.0.1:9124/nada.json'
+  Start-Sleep 3
+  ClicDerecho 'uno.mkv'; ClicDerecho 'dos con espacios.mkv'; ClicDerecho 'tres.mkv'
+  Esperar 'varias a la vez, todas en la misma ventana' 60 { (Ventana) -and (Estado).archivos -eq 3 }
+  Esperar 'solo queda una copia' 30 { @(Proceso).Count -eq 1 }
+  Start-Sleep 4; Captura '8-varias'
+  if (Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle }) { throw 'Ha abierto el navegador' }
 } finally {
   if (Test-Path "$datos\registro.txt") { Write-Host '--- registro'; Get-Content "$datos\registro.txt" -Encoding utf8 }
 }
@@ -90,5 +115,6 @@ Stop-Process -Id $web.Id -Force
 Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait
 Esperar 'se desinstala' 60 { -not (Test-Path "$app\python") }
 Esperar 'no deja los modelos ocupando sitio' 30 { -not (Test-Path $datos) }
+if (Test-Path 'HKCU:\Software\Classes\SystemFileAssociations\.mkv\shell\AtomicSub') { throw 'El menu del clic derecho sigue ahi' }
 if (-not (Test-Path "$env:USERPROFILE\Downloads\Atomic Sub\jfk.es.srt")) { throw 'Ha borrado los subtitulos' }
 Write-Host 'TODO BIEN'

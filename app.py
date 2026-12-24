@@ -1,6 +1,7 @@
 """Atomic Sub: pone subtítulos a cualquier película, escuchándola. Todo en tu ordenador."""
 import argparse
 import ipaddress
+import json
 import os
 import re
 import shutil
@@ -38,6 +39,8 @@ archivos: dict[str, dict] = {}             # lo que has soltado. La página solo
 trabajos: dict[str, dict] = {}
 cerrojo = threading.RLock()
 ventana = None
+en_navegador = False                       # sin ventana propia
+entrantes: list[dict] = []                 # lo que llega de fuera (clic derecho en el Explorador) y la página aún no ha recogido
 reinicio = threading.Event()               # han pedido reabrirla con la versión nueva
 
 
@@ -179,7 +182,7 @@ def inicio():
 @app.get("/api/estado")
 def estado():
     return jsonify(
-        app="atomic-sub", version=actualizar.instalada(), grafica=motor.hay_grafica(), faltaGrafica=motor.falta_nvidia(),
+        app="atomic-sub", version=actualizar.instalada(), archivos=len(archivos), grafica=motor.hay_grafica(), faltaGrafica=motor.falta_nvidia(),
         calidades=[{"id": c, "bytes": modelos.MODELOS[c][1], "bajado": modelos.bajado(c)} for c in CALIDADES],
         traductor={"bytes": modelos.MODELOS["traductor"][1], "bajado": modelos.bajado("traductor")},
         aTraducir=[{"id": i, "nombre": nombre(i)} for i in A_TRADUCIR],
@@ -212,11 +215,29 @@ def vigilar():
 
 @app.post("/api/mostrar")
 def mostrar():
-    if not ventana:
+    if en_navegador:
         abort(404)
-    ventana.show()
-    ventana.restore()
+    traer_delante()
     return "", 204
+
+
+@app.post("/api/abrir")
+def abrir():
+    """Archivos que manda otra copia de la app: la de «Subtitular con Atomic Sub» cuando esta ya estaba abierta."""
+    rutas = request.get_json().get("rutas")
+    if not isinstance(rutas, list) or not all(isinstance(r, str) for r in rutas):
+        raise ErrorUsuario("Petición incorrecta.")
+    entrantes.extend(registrar_varios(rutas))
+    traer_delante()
+    return "", 204
+
+
+@app.post("/api/entrantes")
+def recoger():
+    with cerrojo:
+        van = entrantes[:]
+        del entrantes[:len(van)]
+    return jsonify(van)
 
 
 @app.post("/api/subir")
@@ -352,8 +373,6 @@ def abrir_ventana(url):
     """La app en su propia ventana. False si en este ordenador no se puede."""
     global ventana
     try:
-        import json
-
         import webview
         from webview.dom import DOMEventHandler
     except ImportError:
@@ -385,6 +404,19 @@ def abrir_ventana(url):
         print(f"Sin ventana propia ({e}); uso el navegador.", file=sys.stderr)
         ventana = None
         return False
+
+
+def traer_delante():
+    if not ventana:   # aún se está abriendo
+        return
+    ventana.show()
+    if sys.platform != "win32":
+        return ventana.restore()
+    import ctypes
+    h = ctypes.c_void_p(ventana.native.Handle.ToInt64())
+    if ctypes.windll.user32.IsIconic(h):   # solo si está minimizada: a una maximizada le cambiaría el tamaño
+        ctypes.windll.user32.ShowWindow(h, 9)
+    ctypes.windll.user32.SetForegroundWindow(h)
 
 
 def titulo_negro():
@@ -419,9 +451,15 @@ def ya_abierta(url):
         return False
 
 
+def avisar_a_la_otra(url, ruta, datos=None):
+    pet = urllib.request.Request(url + ruta, json.dumps(datos or {}).encode(), {"X-Atomic": "sub", "Content-Type": "application/json"})
+    urllib.request.urlopen(pet, timeout=60).close()
+
+
 def main():
-    global ventana
+    global en_navegador
     p = argparse.ArgumentParser(description="Subtitula películas escuchándolas")
+    p.add_argument("archivos", nargs="*", help="películas para subtitular")
     p.add_argument("--puerto", type=int, default=PUERTO)
     p.add_argument("--navegador", action="store_true", help="en el navegador en vez de en su ventana")
     p.add_argument("--sin-abrir", action="store_true", help="no abrir nada: solo el servidor")
@@ -437,7 +475,9 @@ def main():
             import ctypes
             ctypes.windll.user32.AllowSetForegroundWindow(-1)   # si no, Windows no la deja ponerse delante
         try:
-            urllib.request.urlopen(urllib.request.Request(url + "/api/mostrar", b"", {"X-Atomic": "sub"}), timeout=5).close()
+            if a.archivos:
+                avisar_a_la_otra(url, "/api/abrir", {"rutas": [os.path.abspath(r) for r in a.archivos]})
+            avisar_a_la_otra(url, "/api/mostrar")
         except OSError:
             webbrowser.open(url)
         return
@@ -449,9 +489,13 @@ def main():
     TEMPORAL.mkdir(parents=True, exist_ok=True)
     hilo = threading.Thread(target=servidor.run, daemon=True)
     hilo.start()
+    if a.archivos:   # aparte: mirar los archivos no debe retrasar la ventana
+        threading.Thread(target=lambda: entrantes.extend(registrar_varios(a.archivos)), daemon=True).start()
+    en_navegador = a.sin_abrir or a.navegador
     print(f"\n  Atomic Sub en {url}\n  Cierra la ventana de la app (o Ctrl+C aquí) para salir\n", flush=True)
     try:
-        if a.sin_abrir or a.navegador or not abrir_ventana(url):
+        if en_navegador or not abrir_ventana(url):
+            en_navegador = True
             if not a.sin_abrir:
                 webbrowser.open(url)
             if actualizar.INSTALADA:   # sin ventana ni consola no habría forma de cerrarla

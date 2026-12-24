@@ -121,15 +121,16 @@ def al_cerrar(reabrir_):
     if not INSTALADA:
         poner()
         if reabrir_:
-            reabrir()
+            reabrir([x for x in sys.argv[1:] if not os.path.exists(x)])   # las películas ya no
     elif n := lista():
         subprocess.Popen([str(NUEVA / n / CLAVE), "/SUPPRESSMSGBOXES", "/NORESTART", *(["/SILENT", "/REABRIR=1"] if reabrir_ else ["/VERYSILENT"])])
 
 
-def reabrir():
+def reabrir(args=None):
     """Abre la app otra vez pasando por iniciar, que instala lo que la versión nueva necesite."""
+    args = sys.argv[1:] if args is None else args
     if sys.platform == "win32":
-        subprocess.Popen(["cmd", "/c", ".\\iniciar.bat", *sys.argv[1:]], cwd=AQUI, creationflags=subprocess.CREATE_NEW_CONSOLE)
+        subprocess.Popen(["cmd", "/c", ".\\iniciar.bat", *args], cwd=AQUI, creationflags=subprocess.CREATE_NEW_CONSOLE)
     else:
         sys.stdout.flush()
-        os.execv("/usr/bin/env", ["env", "bash", str(AQUI / "iniciar.sh"), *sys.argv[1:]])
+        os.execv("/usr/bin/env", ["env", "bash", str(AQUI / "iniciar.sh"), *args])
