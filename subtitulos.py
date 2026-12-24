@@ -71,6 +71,26 @@ def faltas(origen, traducido):
         + (origen == traducido and len(origen.split()) > 3)
 
 
+def pulir(texto, idioma, origen=""):
+    """Los descuidos del traductor con los signos: espacios antes del punto, «¿» y «¡» que faltan, la mayúscula del principio."""
+    if idioma != "fr":   # en francés, el espacio antes de «?» y «!» va
+        texto = re.sub(r"(?<=\w) +(?=[,.;:?!](?:\s|$))", "", texto)
+    texto = re.sub(r"(?<=\d) ?: (?=\d\d\b)|(?<=\d) :(?=\d\d\b)", ":", texto)
+    if idioma == "es":
+        def abrir(m):
+            f, signo = m[1], "¿" if "?" in m[2] else "¡"
+            if re.search("[¿¡]", f) or not re.search(r"\w", f):
+                return m[0]
+            # desde la última frase acabada; dónde se abre a mitad de una no se puede saber, y al principio siempre vale
+            i = max((x.end() for x in re.finditer(r"[.…]+(?=\s)", f) if not ABREVIATURA.search(f[:x.end()])), default=0)
+            i += re.match(r"\W*", f[i:]).end()
+            return f"{f[:i]}{signo}{f[i:]}{m[2]}"
+        texto = re.sub(r"([^?!]*)([?!]+)(?!\w)", abrir, texto)
+    if (m := re.match(r"\W*(\w)", texto)) and m[1].islower() and (o := re.match(r"\W*(\w)", origen)) and o[1].isupper() and "…" not in texto[:m.start(1)] and "..." not in texto[:m.start(1)]:
+        texto = texto[:m.start(1)] + m[1].upper() + texto[m.end(1):]
+    return texto
+
+
 def linea_max(texto):
     return LINEA // 2 if len(ANCHO.findall(texto)) > len(texto) / 3 else LINEA
 
