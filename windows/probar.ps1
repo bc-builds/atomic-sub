@@ -84,6 +84,7 @@ try {
   Start-Sleep 4; Captura '4-app'
   $mia = (Estado).version
   if ($mia -ne $esta) { throw "Dice que es la $mia" }
+  if ((Invoke-WebRequest "$url/").Content -notmatch 'id="version"') { throw 'No ensena la version' }
   if ((Estado).novedades) { throw 'Recien instalada no tiene que ensenar novedades' }
 
   $flac = "$env:TEMP\jfk.flac"

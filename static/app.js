@@ -286,7 +286,7 @@ function contarCambios(lineas) {
 }
 
 $('elegir').disabled = true;
-fallar(api('/api/estado').then(s => { sistema = s; contarCambios(s.novedades); $('elegir').disabled = false; void recoger(); return mirar(); }));
+fallar(api('/api/estado').then(s => { sistema = s; $('version').textContent = 'v' + s.version; $('version').hidden = !s.version; contarCambios(s.novedades); $('elegir').disabled = false; void recoger(); return mirar(); }));
 
 // ---- lo que llega del clic derecho en el Explorador ----
 async function recoger() {
