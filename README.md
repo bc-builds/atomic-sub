@@ -23,6 +23,8 @@ y los subtítulos van a `Descargas/Atomic Sub`.
 - Los subtítulos se guardan **al lado de la película** con su mismo nombre (`Peli.es.srt`), y así VLC y casi todos los
   reproductores los cogen solos. Nunca pisa un archivo que ya exista.
 - «Meterlos dentro» hace además una copia `.mkv` con los subtítulos dentro, sin recomprimir la imagen.
+- Si la película ya trae subtítulos en texto, los traduce sin escucharla, que es mucho más rápido. Los que son imagen (Blu-ray, DVD) no los puede leer.
+- Si cierras a medias, al volver a abrirla sigue por donde iba.
 - Si la película trae varios audios, marca el que parece el original. Se puede cambiar.
 - En Windows, con el instalador: clic derecho en el vídeo → **Subtitular con Atomic Sub** (en Windows 11, dentro de «Mostrar más opciones»).
 - Se pueden soltar varias a la vez: van en cola, de una en una.

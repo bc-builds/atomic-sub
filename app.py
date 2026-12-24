@@ -30,9 +30,12 @@ PUERTO = 8775
 DESCARGAS = Path(os.environ.get("ATOMIC_SUB_CARPETA", Path.home() / "Downloads" / "Atomic Sub"))
 TEMPORAL = modelos.DATOS / "temporal"
 REGISTRO = modelos.DATOS / "registro.txt"   # donde escribe la versión instalada, que no tiene consola
+COLA = modelos.DATOS / "trabajos.json"       # lo pendiente y lo hecho, para seguir al volver a abrir
 VISTAS = modelos.DATOS / "novedades.txt"     # hasta qué novedad se ha enseñado
 CALIDADES = ["rapida", "buena", "maxima"]
 ACTIVOS = ("cola", "marcha")
+RECUERDA = 30                              # trabajos acabados que se guardan en la lista
+CAIDAS = 3                                 # si la app se cae tantas veces con el mismo, no vuelve a empezarlo sola
 
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 pool = ThreadPoolExecutor(max_workers=1)   # de uno en uno: cada uno ya usa toda la máquina
@@ -43,6 +46,8 @@ ventana = None
 novedades: list[str] = []                  # lo que ha cambiado desde la última vez, hasta que se enseña
 en_navegador = False                       # sin ventana propia
 entrantes: list[dict] = []                 # lo que llega de fuera (clic derecho en el Explorador) y la página aún no ha recogido
+cerrando = threading.Event()               # se deja todo en pausa
+cerrar_ya = threading.Event()              # ya se ha preguntado: que se cierre
 reinicio = threading.Event()               # han pedido reabrirla con la versión nueva
 
 
@@ -62,7 +67,7 @@ def registrar(ruta, subido=False):
 
 
 def ficha(a):
-    return {k: a.get(k) for k in ("id", "nombre", "bytes", "duracion", "pistas", "elegida", "subs", "video", "foto")}
+    return {k: a.get(k) for k in ("id", "nombre", "bytes", "duracion", "pistas", "elegida", "subs", "sub", "video", "foto")}
 
 
 def registrar_varios(rutas):
@@ -95,6 +100,60 @@ def donde_guardar(a):
 
 # ---------- trabajos ----------
 
+GUARDA = ("id", "archivo", "pista", "sub", "habla", "idiomas", "calidad", "dentro", "estado", "error", "hablado", "traia", "hechos", "segundos", "caidas")
+
+
+def hay_activos():
+    with cerrojo:
+        return any(t["estado"] in ACTIVOS for t in trabajos.values())
+
+
+def guardar():
+    with cerrojo:
+        acabados = [t["id"] for t in trabajos.values() if t["estado"] not in ACTIVOS]
+        van = [{**{k: t[k] for k in GUARDA}, "a": archivos[t["archivo"]]} for t in trabajos.values() if t["id"] not in acabados[:-RECUERDA]]
+        try:
+            medio = COLA.with_suffix(".tmp")
+            medio.write_text(json.dumps(van, ensure_ascii=False), encoding="utf-8")
+            medio.replace(COLA)
+        except OSError as e:
+            print(f"No he podido guardar la lista: {e!r}", flush=True)
+
+
+def recuperar():
+    """Vuelve a poner la lista de la última vez. Lo que quedó a medias sigue solo."""
+    try:
+        for d in json.loads(COLA.read_text(encoding="utf-8")):
+            t = {**{k: d[k] for k in GUARDA}, "fase": None, "porcentaje": None, "restante": None, "texto": None, "cancelar": False, "turno": ""}
+            archivos[d["a"]["id"]] = d["a"]
+            trabajos[t["id"]] = t
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        if not isinstance(e, FileNotFoundError):
+            print(f"No he podido recuperar la lista: {e!r}", flush=True)
+    for t in list(trabajos.values()):
+        if t["estado"] == "marcha":   # al cerrar bien se queda en «cola»: esto es que se cayó o se apagó de golpe
+            t["caidas"] += 1
+        if t["estado"] in ACTIVOS:
+            if t["caidas"] < CAIDAS:
+                encolar(t)
+            else:
+                t.update(estado="error", error="Se ha cerrado de golpe varias veces con esta. Dale a Reintentar si quieres probar otra vez.")
+
+
+def limpiar_temporal():
+    """Deja solo las fotos de la lista y las copias de lo que está pendiente."""
+    queda = {f"{t['archivo']}.jpg" for t in trabajos.values()}
+    queda |= {Path(archivos[t["archivo"]]["ruta"]).parent.name for t in trabajos.values() if t["estado"] in ACTIVOS and archivos[t["archivo"]]["subido"]}
+    TEMPORAL.mkdir(parents=True, exist_ok=True)
+    for f in TEMPORAL.iterdir():
+        if f.name in queda:
+            continue
+        if f.is_dir():
+            shutil.rmtree(f, ignore_errors=True)
+        else:
+            f.unlink(missing_ok=True)
+
+
 def hacer(t, turno):
     if t["turno"] != turno or t["cancelar"]:   # cancelado mientras esperaba en la cola
         return
@@ -102,7 +161,7 @@ def hacer(t, turno):
     ultimo = {"fase": None, "ini": 0.0, "pct": 0.0}
 
     def seguir():
-        if t["cancelar"]:
+        if t["cancelar"] or cerrando.is_set():
             raise Cancelado
 
     def avisar(fase, pct, texto):
@@ -116,16 +175,17 @@ def hacer(t, turno):
     try:
         seguir()
         t.update(estado="marcha", creado=time.monotonic())
+        guardar()
         avisar("preparando", None, None)
-        hablado, hechos = motor.subtitular(a["ruta"], t["pista"], a["pistas"][t["pista"]]["canales"], t["habla"], t["calidad"],
-                                           t["idiomas"], t["dentro"] and a["video"], donde_guardar(a), avisar, seguir)
-        t.update(hablado=hablado, hechos=hechos, estado="listo", segundos=round(time.monotonic() - t["creado"]))
+        hablado, traia, hechos = motor.subtitular(a["ruta"], a, t, donde_guardar(a), avisar, seguir)
+        t.update(hablado=hablado, traia=traia, hechos=hechos, caidas=0, estado="listo", segundos=round(time.monotonic() - t["creado"]))
     except Cancelado:
-        t["estado"] = "cancelado"
+        t["estado"] = "cancelado" if t["cancelar"] else "cola"   # al cerrar se queda en pausa
     except Exception as e:   # pase lo que pase, la cola sigue
         t.update(estado="error", error=explicar(e))
     finally:
         t.update(porcentaje=None, restante=None, texto=None)
+        guardar()
 
 
 def explicar(e):
@@ -143,7 +203,7 @@ def explicar(e):
 
 def publico(t):
     a = archivos[t["archivo"]]
-    return {**{k: t[k] for k in ("id", "archivo", "estado", "fase", "porcentaje", "restante", "texto", "error", "segundos")},
+    return {**{k: t[k] for k in ("id", "archivo", "estado", "fase", "porcentaje", "restante", "texto", "error", "segundos", "traia")},
             "nombre": a["nombre"], "foto": a.get("foto"), "hablado": t["hablado"] and nombre(t["hablado"]),
             "hechos": [os.path.basename(h) for h in t["hechos"]],
             "carpeta": t["hechos"] and Path(t["hechos"][0]).parent.name}
@@ -206,9 +266,8 @@ def novedades_vistas():
 
 @app.post("/api/novedad")
 def poner_novedad():
-    with cerrojo:
-        if any(t["estado"] in ACTIVOS for t in trabajos.values()):
-            raise ErrorUsuario("Espera a que acaben los subtítulos y vuelve a darle.")
+    if hay_activos():
+        raise ErrorUsuario("Espera a que acaben los subtítulos y vuelve a darle.")
     if not actualizar.lista():
         raise ErrorUsuario("Ya tienes la última versión.")
     reinicio.set()
@@ -241,6 +300,15 @@ def preparar_novedades():
             modelos.DATOS.mkdir(parents=True, exist_ok=True)
             VISTAS.write_text(str(vista), encoding="utf-8")
     novedades[:] = [l for x in leer_novedades() if x["n"] > vista for l in x["lineas"]]
+
+
+@app.post("/api/cerrar")
+def cerrar():
+    if not ventana:
+        abort(404)
+    cerrar_ya.set()
+    threading.Timer(.2, ventana.destroy).start()
+    return "", 204
 
 
 @app.post("/api/mostrar")
@@ -305,21 +373,27 @@ def crear():
     a = archivos.get(d.get("archivo")) if isinstance(d, dict) else None
     if not a:
         raise ErrorUsuario("Ese archivo ya no está. Suéltalo otra vez.")
-    pista, habla, idiomas_ = d.get("pista"), d.get("habla") or None, d.get("idiomas")
+    pista, sub, habla, idiomas_ = d.get("pista"), d.get("sub"), d.get("habla") or None, d.get("idiomas")
     if not isinstance(pista, int) or not 0 <= pista < len(a["pistas"]) or d.get("calidad") not in CALIDADES \
+            or (sub is not None and (not isinstance(sub, int) or not 0 <= sub < len(a["subs"]) or not a["subs"][sub]["texto"])) \
             or (habla and habla not in IDIOMAS) or not isinstance(idiomas_, list) or not set(idiomas_) <= {"original", *A_TRADUCIR}:
         raise ErrorUsuario("Petición incorrecta.")
     if not idiomas_:
         raise ErrorUsuario("Elige al menos un idioma para los subtítulos.")
-    t = {"id": uuid.uuid4().hex, "archivo": a["id"], "pista": pista, "habla": habla, "idiomas": idiomas_, "calidad": d["calidad"],
+    if sub is not None and not (a["subs"][sub]["idioma"] or habla):
+        raise ErrorUsuario("Dime en qué idioma están los subtítulos que trae.")
+    t = {"id": uuid.uuid4().hex, "archivo": a["id"], "pista": pista, "sub": sub, "habla": habla, "idiomas": idiomas_, "calidad": d["calidad"],
          "dentro": bool(d.get("dentro"))}
-    trabajos[t["id"]] = t
+    t["caidas"] = 0
     encolar(t)
+    with cerrojo:
+        trabajos[t["id"]] = t
+    guardar()
     return jsonify(publico(t)), 201
 
 
 def encolar(t):
-    t.update(estado="cola", fase=None, porcentaje=None, restante=None, texto=None, error=None, hablado=None, hechos=[], segundos=None,
+    t.update(estado="cola", fase=None, porcentaje=None, restante=None, texto=None, error=None, hablado=None, traia=False, hechos=[], segundos=None,
              cancelar=False, creado=time.monotonic(), turno=uuid.uuid4().hex)
     pool.submit(hacer, t, t["turno"])
 
@@ -329,7 +403,9 @@ def reintentar(id):
     t = buscar(id)
     with cerrojo:
         if t["estado"] in ("error", "cancelado"):
+            t["caidas"] = 0
             encolar(t)
+            guardar()
     return jsonify(publico(t))
 
 
@@ -339,6 +415,7 @@ def cancelar(id):
     t["cancelar"] = True
     if t["estado"] == "cola":
         t["estado"] = "cancelado"
+        guardar()
     return "", 204
 
 
@@ -348,6 +425,7 @@ def quitar(id):
     with cerrojo:
         if buscar(id)["estado"] not in ACTIVOS:
             del trabajos[id]
+            guardar()
     return "", 204
 
 
@@ -418,6 +496,22 @@ def abrir_ventana(url):
     def cargada():
         ventana.dom.document.events.drop += DOMEventHandler(soltado, prevent_default=True)
 
+    def al_cerrar():
+        """Con trabajo a medias, primero pregunta la página. False: no se cierra."""
+        if cerrar_ya.is_set() or reinicio.is_set() or actualizar.apagando() or not hay_activos():
+            return True
+
+        def preguntar():   # aparte: el hilo de la ventana está esperando esta respuesta
+            try:
+                traer_delante()
+                ventana.evaluate_js("preguntarCierre()")
+            except Exception:   # la página no contesta: se cierra igual, que no se pierde nada
+                traceback.print_exc()
+                cerrar_ya.set()
+                ventana.destroy()
+        threading.Thread(target=preguntar, daemon=True).start()
+        return False
+
     ancho, alto, x, y = 1240, 860, None, None
     if sys.platform == "win32":
         import ctypes
@@ -428,6 +522,7 @@ def abrir_ventana(url):
     try:
         ventana = webview.create_window("Atomic Sub", url, js_api=Puente(), width=ancho, height=alto, x=x, y=y, min_size=(420, 560), background_color="#000000")
         ventana.events.loaded += cargada
+        ventana.events.closing += al_cerrar
         if sys.platform == "win32":
             ventana.events.shown += titulo_negro
         webview.start(private_mode=False, storage_path=str(modelos.DATOS / "ventana"))   # hasta que se cierra
@@ -520,8 +615,8 @@ def main():
         return actualizar.reabrir()
     preparar_novedades()
     threading.Thread(target=vigilar, daemon=True).start()
-    shutil.rmtree(TEMPORAL, ignore_errors=True)
-    TEMPORAL.mkdir(parents=True, exist_ok=True)
+    recuperar()
+    limpiar_temporal()
     hilo = threading.Thread(target=servidor.run, daemon=True)
     hilo.start()
     if a.archivos:   # aparte: mirar los archivos no debe retrasar la ventana
@@ -545,10 +640,10 @@ def main():
                     pass
     except KeyboardInterrupt:
         pass
-    for t in trabajos.values():
-        t["cancelar"] = True
-    pool.shutdown(cancel_futures=True)   # deja cerrar bien lo que esté a medias
-    shutil.rmtree(TEMPORAL, ignore_errors=True)
+    cerrando.set()
+    pool.shutdown(cancel_futures=True)   # deja apuntado lo que esté a medias
+    guardar()
+    limpiar_temporal()
     servidor.close()
     actualizar.al_cerrar(reinicio.is_set())
 

@@ -59,6 +59,20 @@ class Pruebas(unittest.TestCase):
         self.assertEqual((r[0].ini, r[-1].fin), (10, 12))
         self.assertEqual(s.a_srt(s.montar([r])), "1\n00:00:10,000 --> 00:00:12,000\nHola a todos\n")
 
+    def test_lee_los_que_trae(self):
+        subs = s.de_srt("1\r\n00:00:01,000 --> 00:00:03,000 X1:1\r\n<i>I never thought</i>\r\n\r\n2\r\n00:00:03,100 --> 00:00:05,000\r\n{\\an8}you'd come.\r\n\r\n"
+                        "3\n00:00:06,000 --> 00:00:08,000\n- JOHN: Why?\n- Because.\n\n4\n00:00:09,000 --> 00:00:10,000\n[DOOR SLAMS]\n\n"
+                        "5\n00:00:11,000 --> 00:00:12,000\nIn 1984\n\n6\n00:00:11,000 --> 00:00:12,000\nIn 1984\n\n7\n00:00:20,000 --> 00:00:21,000\nm 0 0 l 10 0 10 10\n")
+        self.assertEqual([x.texto for x in subs], ["I never thought", "you'd come.", "- JOHN: Why?\n- Because.", "[DOOR SLAMS]", "In 1984"])
+        f = s.frases_de_subs(subs)
+        self.assertEqual([s.unir(x) for x in f], ["I never thought you'd come.", "- Why?", "- Because.", "In 1984"])
+        self.assertEqual((f[0][0].ini, f[0][-1].fin), (1, 5))
+        self.assertEqual(s.en_lineas("- ¿Por qué? - Porque sí."), "- ¿Por qué?\n- Porque sí.")
+
+    def test_sin_puntos_cada_uno_por_su_cuenta(self):
+        subs = [s.Sub(i * 2, i * 2 + 1.9, t) for i, t in enumerate(["你在哪里", "我在家", "等我一下"])]
+        self.assertEqual([s.unir(x) for x in s.frases_de_subs(subs)], ["你在哪里", "我在家", "等我一下"])
+
 
 if __name__ == "__main__":
     unittest.main()

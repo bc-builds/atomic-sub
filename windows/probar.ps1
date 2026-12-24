@@ -16,6 +16,9 @@ function Esperar($que, $s, [scriptblock]$c) {
 }
 $url = 'http://127.0.0.1:8775'
 function Estado { try { Invoke-RestMethod "$url/api/estado" -TimeoutSec 3 } catch { $null } }
+function Lista { Invoke-RestMethod "$url/api/trabajos" }
+function Ultimo { (Lista)[-1] }
+function Subir($f) { Invoke-RestMethod "$url/api/subir?nombre=$(Split-Path $f -Leaf)" -Method Post -Headers @{ 'X-Atomic' = 'sub' } -ContentType application/octet-stream -InFile $f }
 function Api($ruta, $datos) { Invoke-RestMethod "$url/api/$ruta" -Method Post -Headers @{ 'X-Atomic' = 'sub' } -ContentType application/json -Body ($datos | ConvertTo-Json) }
 function Proceso { Get-Process 'Atomic Sub' -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$app\*" } }
 function Ventana { Proceso | Where-Object { $_.MainWindowTitle -eq 'Atomic Sub' } | Select-Object -First 1 }
@@ -151,10 +154,40 @@ try {
   $env:ATOMIC_SUB_VERSIONES = 'http://127.0.0.1:9124/nada.json'
   Start-Sleep 3
   ClicDerecho 'uno.mkv'; ClicDerecho 'dos con espacios.mkv'; ClicDerecho 'tres.mkv'
-  Esperar 'varias a la vez, todas en la misma ventana' 60 { (Ventana) -and (Estado).archivos -eq 3 }
+  Esperar 'varias a la vez, todas en la misma ventana' 60 { (Ventana) -and (Estado).archivos -eq 3 + (Lista).Count }
   Esperar 'solo queda una copia' 30 { @(Proceso).Count -eq 1 }
   Start-Sleep 4; Captura '8-varias'
   if (Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle }) { throw 'Ha abierto el navegador' }
+
+  # --- una peli que ya trae subtitulos: no se escucha
+  [IO.File]::WriteAllText("$pwd\en.srt", "1`n00:00:01,000 --> 00:00:03,000`nI never thought you would`n`n2`n00:00:03,100 --> 00:00:05,000`ncome back to this house.`n")
+  & $ff -v error -y -i "$pelis\uno.mkv" -i en.srt -map 0 -map 1 -c copy -metadata:s:s:0 language=eng trae.mkv
+  $a = Subir "$pwd\trae.mkv"
+  if ($a.sub -ne 0) { throw 'No ve los subtitulos que trae' }
+  Api trabajos @{ archivo = $a.id; pista = 0; sub = 0; idiomas = @('es'); calidad = 'maxima' } | Out-Null
+  Esperar 'traduce los que ya trae' 120 { (Ultimo).estado -notin 'cola', 'marcha' }
+  $t = Ultimo; $srt = Get-Content "$env:USERPROFILE\Downloads\Atomic Sub\trae.es.srt" -Raw -Encoding utf8; Write-Host $srt
+  if ($t.estado -ne 'listo' -or -not $t.traia -or $srt -notmatch 'casa') { throw "No los ha traducido: $($t.error)" }
+
+  # --- cerrar a medias: pregunta, se queda en pausa y luego sigue
+  & $ff -v error -y -stream_loop 20 -i $flac larga.flac
+  $a = Subir "$pwd\larga.flac"
+  Api trabajos @{ archivo = $a.id; pista = 0; habla = 'en'; idiomas = @('original'); calidad = 'rapida' } | Out-Null
+  Esperar 'va por la mitad' 120 { (Ultimo).fase -eq 'escuchando' -and (Ultimo).porcentaje -gt 10 }
+  (Ventana).CloseMainWindow() | Out-Null
+  Start-Sleep 3; Captura '11-cierre'
+  if (-not (Proceso) -or -not (Estado)) { throw 'Se ha cerrado sin preguntar' }
+  $iba = (Ultimo).porcentaje
+  if ((Ultimo).estado -ne 'marcha') { throw 'Ha acabado antes de tiempo: alarga la prueba' }
+  (Ventana).CloseMainWindow() | Out-Null
+  Esperar 'a la segunda se cierra' 60 { -not (Proceso) }
+  Abrir
+  if ((Lista).Count -ne 3) { throw 'Ha perdido la lista' }
+  Esperar 'sigue sola' 60 { (Ultimo).fase -eq 'escuchando' -or (Ultimo).estado -eq 'listo' }
+  if ((Ultimo).estado -eq 'marcha' -and (Ultimo).porcentaje -lt 10) { throw "Ha vuelto a empezar: iba por $iba y va por $((Ultimo).porcentaje)" }
+  Write-Host "ok: iba por el $iba % y sigue en el $((Ultimo).porcentaje) %"
+  Esperar 'y acaba' 180 { (Ultimo).estado -eq 'listo' }
+  Captura '12-lista'
 } finally {
   if (Test-Path "$datos\registro.txt") { Write-Host '--- registro'; Get-Content "$datos\registro.txt" -Encoding utf8 }
 }

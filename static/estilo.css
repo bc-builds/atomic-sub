@@ -65,3 +65,10 @@ option::checkmark { display: none; }
 #cambios li { padding-left: 24px; position: relative; line-height: 1.6; margin-bottom: 10px; }
 #cambios li::before { content: "+"; position: absolute; left: 0; }
 #cambios .lleno { width: 100%; }
+
+/* ---- cerrar con trabajo a medias ---- */
+#cierre { padding: 28px; }
+#cierre p { margin: 14px 0 24px; }
+#cierre .grupo > * { flex: 1; }
+.lleno.hueco { background: var(--n); color: var(--b); }
+.lleno.hueco:hover { background: var(--b); color: var(--n); }

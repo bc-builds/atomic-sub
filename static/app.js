@@ -44,6 +44,10 @@ function describir(p) {
   return [p.idioma ? nombreDe(p.idioma) : `Pista ${p.n + 1}`, p.titulo, canales].filter(Boolean).join(' / ');
 }
 
+function describirSub(s) {
+  return [s.idioma ? nombreDe(s.idioma) : `pista ${s.n + 1}`, s.titulo && s.titulo !== nombreDe(s.idioma) && s.titulo, s.sordos && 'para sordos'].filter(Boolean).join(' / ');
+}
+
 function recibir(lista) {
   const mal = lista.filter(x => x.error).map(x => x.error);
   avisar(...mal);
@@ -55,14 +59,30 @@ function pintarFicha() {
   const uno = tanda.length === 1 ? tanda[0] : null, form = crear('form'), e = crear('div', 'ficha');
   const dicho = new FormData($('fichas').querySelector('form') ?? undefined);   // lo ya elegido no se pierde al soltar más
   const antes = k => dicho.get(k);
-  const total = tanda.reduce((s, a) => s + a.duracion, 0), subs = [...new Set(tanda.flatMap(a => a.subs))];
+  const total = tanda.reduce((s, a) => s + a.duracion, 0), imagen = tanda.flatMap(a => a.subs).some(s => !s.texto) && !tanda.some(a => a.subs.some(s => s.texto));
   form.append(crear('h2', '', uno ? uno.nombre : `${tanda.length} archivos`),
-    crear('p', 'datos', [dura(total), peso(tanda.reduce((s, a) => s + a.bytes, 0)), subs.length && `ya trae subtítulos en ${subs.join(', ').toLowerCase()}`].filter(Boolean).join(' / ')));
+    crear('p', 'datos', [dura(total), peso(tanda.reduce((s, a) => s + a.bytes, 0)), imagen && 'los subtítulos que trae son imagen: no puedo leerlos'].filter(Boolean).join(' / ')));
+
+  // los que ya trae: sacarlos de ahí es mucho más rápido que escuchar
+  const legibles = uno ? uno.subs.filter(s => s.texto && !s.parcial) : tanda.filter(a => a.sub !== null);
+  if (legibles.length) {
+    const oir = antes('fuente') === 'oir', dicha = uno && legibles.some(s => 's' + s.n === antes('fuente')) ? antes('fuente') : null;
+    const puesta = oir ? 'oir' : dicha ?? (uno ? uno.sub === null ? 'oir' : 's' + uno.sub : 'subs');
+    const hay = uno ? legibles.map(s => ['s' + s.n, 'De los que trae: ' + describirSub(s)])
+      : [['subs', legibles.length < tanda.length ? `De los que trae (${legibles.length} de ${tanda.length})` : 'De los que trae cada una']];
+    hay.push(['oir', uno || legibles.length === tanda.length ? 'Escuchando' : 'Escuchando todas']);
+    const lista = crear('select');   // hay películas con treinta idiomas
+    lista.name = 'fuente';
+    lista.ariaLabel = 'De dónde los saco';
+    lista.append(...hay.map(([v, t]) => new Option(t, v, false, v === puesta)));
+    form.append(grupo('De dónde los saco', ...(hay.length > 5 ? [lista] : hay.map(([v, t]) => opcion('radio', 'fuente', v, t, v === puesta)))));
+  }
 
   // con varias pistas de audio hay que saber cuál es la original
   const idiomas = [...new Set(tanda.flatMap(a => a.pistas.map(p => p.idioma)).filter(Boolean))];
+  let audio;
   if (uno ? uno.pistas.length > 1 : tanda.some(a => a.pistas.length > 1) && idiomas.length > 1) {
-    form.append(uno ? grupo('Qué audio escucho', ...uno.pistas.map(p => opcion('radio', 'pista', p.n, describir(p), String(p.n) === (antes('pista') ?? String(uno.elegida)))))
+    form.append(audio = uno ? grupo('Qué audio escucho', ...uno.pistas.map(p => opcion('radio', 'pista', p.n, describir(p), String(p.n) === (antes('pista') ?? String(uno.elegida)))))
       : grupo('Qué audio escucho', opcion('radio', 'pista', '', 'El original de cada una', !antes('pista')), ...idiomas.map(i => opcion('radio', 'pista', i, nombreDe(i), antes('pista') === i))));
   }
   const habla = crear('select');
@@ -71,7 +91,8 @@ function pintarFicha() {
   habla.append(new Option('Lo adivino yo', ''), ...sistema.habla.map(h => new Option(h.nombre, h.id)));
   habla.value = antes('habla') ?? '';
   const fh = crear('fieldset');
-  fh.append(crear('legend', '', 'En qué idioma hablan'), habla);
+  const lh = crear('legend');
+  fh.append(lh, habla);
 
   const idi = dicho.has('calidad') ? dicho.getAll('idiomas') : recuerdo('idiomas', ['es']), cal = antes('calidad') ?? recuerdo('calidad', 'buena');
   form.append(fh, grupo('Subtítulos en', ...sistema.aTraducir.map(i => opcion('checkbox', 'idiomas', i.id, i.nombre, idi.includes(i.id))),
@@ -83,16 +104,28 @@ function pintarFicha() {
   dentro.append(marca, crear('span', '', 'Meterlos dentro de una copia del vídeo (.mkv)'));
   dentro.hidden = !tanda.some(a => a.video);
   const dale = crear('button', 'lleno', `Subtitular${uno ? '' : ` los ${tanda.length}`} →`);
-  form.append(gc, dentro, dale);
+  const nota2 = crear('p', 'nota suelta'), original = form.querySelector('input[value=original] + span');
+  form.append(gc, nota2, dentro, dale);
 
   const cambia = () => {
     const d = new FormData(form), c = sistema.calidades.find(x => x.id === d.get('calidad')), ids = d.getAll('idiomas');
-    const baja = (c.bajado ? 0 : c.bytes) + (sistema.faltaGrafica ? 1.2e9 : 0) + (sistema.traductor.bajado || !ids.some(i => i !== 'original') ? 0 : sistema.traductor.bytes);
+    let baja = (c.bajado ? 0 : c.bytes) + (sistema.faltaGrafica ? 1.2e9 : 0) + (sistema.traductor.bajado || !ids.some(i => i !== 'original') ? 0 : sistema.traductor.bytes);
+    const deSubs = d.get('fuente')?.startsWith('s'), pista = deSubs && uno ? uno.subs[+d.get('fuente').slice(1)] : null;
+    const sinOir = deSubs && (uno || legibles.length === tanda.length);
+    if (audio) audio.hidden = sinOir;
+    gc.hidden = sinOir;
+    fh.hidden = sinOir && !(pista && !pista.idioma);
+    lh.textContent = pista ? 'En qué idioma están' : 'En qué idioma hablan';
+    habla.options[0].text = pista ? 'Elígelo' : 'Lo adivino yo';
+    original.textContent = pista ? 'Tal cual' : 'El que hablen';
+    baja -= sinOir && !c.bajado ? c.bytes : 0;
+    nota2.hidden = !sinOir;
+    nota2.textContent = ['No hace falta escucharla: va mucho más rápido.', baja && ids.some(i => i !== 'original') && `La primera vez baja ${peso(baja)}.`].filter(Boolean).join(' ');
     nota.textContent = [
       { rapida: 'Para salir del paso: con acentos cerrados o mucho ruido se equivoca más.', buena: 'Casi tan fina como la mejor y mucho más rápida.', maxima: 'La que mejor oye, y la más lenta.' }[c.id],
       sistema.grafica ? 'Va con tu gráfica.' : 'Sin gráfica NVIDIA va con el procesador: tarda bastante más.',
       baja && `La primera vez baja ${peso(baja)}.`].filter(Boolean).join(' ');
-    dale.disabled = !ids.length;
+    dale.disabled = !ids.length || (pista && !pista.idioma && !habla.value);
   };
   form.onchange = cambia;
   form.onsubmit = async ev => {
@@ -103,7 +136,10 @@ function pintarFicha() {
     avisar();
     for (const a of van) {
       const pista = uno ? Number(d.get('pista') ?? a.elegida) : a.pistas.find(p => d.get('pista') && p.idioma === d.get('pista'))?.n ?? a.elegida;
-      await fallar(api('/api/trabajos', 'POST', { archivo: a.id, pista, habla: d.get('habla'), idiomas, calidad, dentro: d.has('dentro') }));
+      const f = d.get('fuente'), suya = a.subs[a.sub]?.idioma;
+      // en una tanda, «el que hablen» obliga a escuchar las que solo traigan otro idioma
+      const sub = !f || f === 'oir' ? null : uno ? +f.slice(1) : idiomas.includes('original') && suya !== a.pistas[pista].idioma ? null : a.sub;
+      await fallar(api('/api/trabajos', 'POST', { archivo: a.id, pista, sub, habla: d.get('habla'), idiomas, calidad, dentro: d.has('dentro') }));
     }
     await mirar();
     $('trabajos').lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -144,8 +180,8 @@ function frase(t) {
   if (t.estado === 'cola') return 'En cola';
   if (t.estado === 'cancelado') return 'Cancelado';
   if (t.estado === 'error') return t.error;
-  if (t.estado === 'listo') return `Listo en ${dura(t.segundos)} / hablan en ${t.hablado.toLowerCase()} / ${t.hechos.map(h => h.endsWith('.mkv') ? 'copia .mkv' : h.split('.').slice(-2).join('.')).join(', ')} en «${t.carpeta}»`;
-  const que = { preparando: 'Preparando el sonido…', grafica: 'Bajando lo de tu gráfica NVIDIA, solo esta vez', bajando: 'Bajando el modelo, solo esta vez', escuchando: 'Escuchando', traduciendo: 'Traduciendo', guardando: 'Guardando…' }[t.fase] ?? 'Preparando…';
+  if (t.estado === 'listo') return `Listo en ${dura(t.segundos)} / ${t.traia ? 'de los que traía en' : 'hablan en'} ${t.hablado.toLowerCase()} / ${t.hechos.map(h => h.endsWith('.mkv') ? 'copia .mkv' : h.split('.').slice(-2).join('.')).join(', ')} en «${t.carpeta}»`;
+  const que = { preparando: 'Preparando el sonido…', sacando: 'Sacando los subtítulos que trae…', grafica: 'Bajando lo de tu gráfica NVIDIA, solo esta vez', bajando: 'Bajando el modelo, solo esta vez', escuchando: 'Escuchando', traduciendo: 'Traduciendo', guardando: 'Guardando…' }[t.fase] ?? 'Preparando…';
   return que + (t.restante ? ` / quedan ${dura(t.restante)}` : '');
 }
 function pintar(t) {
@@ -225,6 +261,15 @@ $('novedad').lastElementChild.onclick = async ev => {
 };
 void mirarNovedad();
 setInterval(mirarNovedad, 60e3);
+
+// ---- cerrar con trabajo a medias: lo pide la ventana (app.py, «al_cerrar») ----
+const cerrar = () => fallar(api('/api/cerrar', 'POST', {}));
+function preguntarCierre() {
+  if ($('cierre').open) return void cerrar();   // ha vuelto a darle a la X
+  $('cierre').showModal();
+}
+$('seguir').onclick = () => $('cierre').close();
+$('cerrar').onclick = cerrar;
 
 // ---- lo que ha cambiado: sale una sola vez tras actualizarse ----
 function contarCambios(lineas) {

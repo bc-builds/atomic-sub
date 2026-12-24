@@ -23,6 +23,7 @@ from subtitulos import Palabra
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 SIN_VENTANA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 RITMO = 16000
+TEXTO = {"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"}   # los demás (Blu-ray, DVD) son imágenes
 OIDOS = modelos.DATOS / "oido"   # lo ya escuchado: pedir otro idioma después no obliga a escuchar otra vez
 
 
@@ -50,7 +51,16 @@ def mirar(ruta):
                     "original": bool(d & type(d).original) or bool(re.search(r"\b(original|v\.?o)\b", titulo, re.I)),
                     "comentario": bool(d & type(d).comment) or bool(re.search(r"comment|comentario|descripti", titulo, re.I)),
                 })
-            subs = sorted({nombre(i) for s in c.streams.subtitles if (i := de_etiqueta(s.metadata.get("language")))})
+            subs = []
+            for n, s in enumerate(c.streams.subtitles):
+                titulo = (s.metadata.get("title") or "").strip()
+                d = s.disposition
+                subs.append({
+                    "n": n, "idioma": de_etiqueta(s.metadata.get("language")), "titulo": titulo[:60],
+                    "texto": (s.codec_context.name if s.codec_context else "") in TEXTO,
+                    "parcial": bool(d & type(d).forced) or bool(re.search(r"forced|forzad|signs|songs|letreros|comment|comentario", titulo, re.I)),
+                    "sordos": bool(d & type(d).hearing_impaired) or bool(re.search(r"\bsdh\b|\bcc\b|sordos", titulo, re.I)),
+                })
             video = any(not s.disposition & type(s.disposition).attached_pic for s in c.streams.video)
             duracion = (c.duration or 0) / 1e6
     except (av.error.FFmpegError, OSError, ValueError) as e:
@@ -59,7 +69,13 @@ def mirar(ruta):
         raise ErrorUsuario("Este archivo no tiene sonido, así que no hay nada que escuchar.")
     # la original: la que lo dice; si no, la primera que no esté doblada al español
     elegida = min(pistas, key=lambda p: (p["comentario"], not p["original"], p["idioma"] == "es", not p["defecto"], p["n"]))
-    return {"duracion": duracion, "pistas": pistas, "elegida": elegida["n"], "subs": subs, "video": video}
+    return {"duracion": duracion, "pistas": pistas, "elegida": elegida["n"], "subs": subs, "sub": elegir_sub(subs, elegida["idioma"]), "video": video}
+
+
+def elegir_sub(subs, audio):
+    """De los que trae, el mejor para traducir: en el idioma que hablan; si no, en inglés. None si no hay ninguno entero y en texto."""
+    valen = [s for s in subs if s["texto"] and not s["parcial"] and s["idioma"]]
+    return min(valen, key=lambda s: (s["idioma"] != audio, s["idioma"] != "en", s["sordos"], s["n"]))["n"] if valen else None
 
 
 def foto(ruta, duracion, destino):
@@ -92,6 +108,25 @@ def sacar_audio(ruta, pista, canales, seguir):
         raise ErrorUsuario("No he podido sacar el sonido de este archivo. Puede que esté dañado.")
     pico = float(np.abs(audio).max())
     return audio / pico * .95 if 0 < pico < .5 else audio   # muy bajito: se sube
+
+
+def sacar_subs(ruta, n, duracion, seguir):
+    """Los subtítulos de esa pista, o None si no hay o son cuatro carteles sueltos."""
+    p = subprocess.Popen([FFMPEG, "-v", "error", "-i", str(ruta), "-map", f"0:s:{n}", "-f", "srt", "-"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=SIN_VENTANA)
+    try:
+        while True:
+            try:
+                dicho, _ = p.communicate(timeout=.5)
+                break
+            except subprocess.TimeoutExpired:   # recorre el archivo entero: con uno de varios GB tarda
+                seguir()
+    except BaseException:
+        p.kill()
+        p.wait()
+        raise
+    subs = subtitulos.de_srt(dicho.decode("utf-8", "replace"))
+    return None if not subs or (duracion > 600 and len(subs) < duracion / 60 * 2) else subs
 
 
 # ---------- gráfica o procesador ----------
@@ -154,6 +189,12 @@ def traer_nvidia(seguir):
         _preparar_nvidia()
 
 
+def preparar_grafica(avisar, seguir):
+    if falta_nvidia():
+        avisar("grafica", None, None)
+        traer_nvidia(seguir)
+
+
 def _maneras():
     if hay_grafica():
         puede = ctranslate2.get_supported_compute_types("cuda")
@@ -193,9 +234,13 @@ def escuchar(ruta, pista, canales, habla, calidad, avisar, seguir):
         return d["idioma"], [[Palabra(*p) for p in f] for f in d["frases"]]
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    if falta_nvidia():
-        avisar("grafica", None, None)
-        traer_nvidia(seguir)
+    medio = guardado.with_suffix(".medio")   # hasta dónde se llegó, si se quedó a medias
+    try:
+        d = json.loads(medio.read_text(encoding="utf-8"))
+        idioma, desde, palabras = d["idioma"], float(d["hasta"]), [Palabra(*p) for p in d["palabras"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        idioma, desde, palabras = habla, 0.0, []
+    preparar_grafica(avisar, seguir)
     carpeta = modelos.traer(calidad, lambda p: avisar("bajando", p, None), seguir)
     avisar("preparando", None, None)
     audio = sacar_audio(ruta, pista, canales, seguir)
@@ -206,28 +251,46 @@ def escuchar(ruta, pista, canales, habla, calidad, avisar, seguir):
                 lambda m: m.detect_language(np.zeros(RITMO, np.float32)))
     seguir()
     trozos, info = m.transcribe(
-        audio, language=habla, beam_size=5, word_timestamps=True,
+        audio[int(desde * RITMO):], language=idioma, beam_size=5, word_timestamps=True,
         vad_filter=True, vad_parameters={"min_silence_duration_ms": 700},
         # sin arrastrar el texto anterior: en películas evita que se quede repitiendo la misma frase
         condition_on_previous_text=False, hallucination_silence_threshold=2,
         # el principio suele ser música y logos: para saber el idioma se escuchan varios trozos con voz
         language_detection_segments=8, language_detection_threshold=.8)
-    avisar("escuchando", 0, None)
-    palabras = []
-    for t in trozos:
-        seguir()
-        for p in t.words or []:
-            if p.word.strip():
-                palabras.append(Palabra(round(float(p.start), 2), round(float(min(p.end, p.start + 2)), 2), p.word))
-        avisar("escuchando", min(100 * t.end / max(info.duration, 1), 100), t.text.strip())
+    dura, hasta, visto = len(audio) / RITMO, desde, time.monotonic()
+    OIDOS.mkdir(parents=True, exist_ok=True)
+
+    def apuntar():
+        nuevo = medio.with_suffix(".tmp")
+        nuevo.write_text(json.dumps({"idioma": info.language, "hasta": hasta, "palabras": [[p.ini, p.fin, p.texto] for p in palabras]},
+                                    ensure_ascii=False), encoding="utf-8")
+        nuevo.replace(medio)
+
+    avisar("escuchando", 100 * desde / dura, None)
+    try:
+        for t in trozos:
+            seguir()
+            for p in t.words or []:
+                if p.word.strip():
+                    ini, fin = desde + float(p.start), desde + float(p.end)
+                    palabras.append(Palabra(round(ini, 2), round(min(fin, ini + 2), 2), p.word))
+            hasta = desde + float(t.end)
+            avisar("escuchando", min(100 * hasta / dura, 100), t.text.strip())
+            if time.monotonic() - visto > 20:
+                visto = time.monotonic()
+                apuntar()
+    except Cancelado:
+        if hasta > desde:
+            apuntar()
+        raise
     del m, trozos, audio
     gc.collect()
     frases = subtitulos.frases(palabras)
     if not frases:
         raise ErrorUsuario("No oigo a nadie hablar en ese audio.")
-    OIDOS.mkdir(parents=True, exist_ok=True)
     guardado.write_text(json.dumps({"idioma": info.language, "frases": [[[p.ini, p.fin, p.texto] for p in f] for f in frases]},
                                    ensure_ascii=False), encoding="utf-8")
+    medio.unlink(missing_ok=True)
     return info.language, frases
 
 
@@ -240,6 +303,7 @@ def traducir(frases, de, idiomas_, avisar, seguir):
     """{idioma: frases traducidas, con los tiempos de las originales}"""
     if de not in IDIOMAS:
         raise ErrorUsuario(f"Hablan en un idioma que no sé traducir ({de}). Prueba solo con «Original».")
+    preparar_grafica(avisar, seguir)
     carpeta = modelos.traer("traductor", lambda p: avisar("bajando", p, None), seguir)
     avisar("traduciendo", 0, None)
     from tokenizers import Tokenizer
@@ -247,7 +311,7 @@ def traducir(frases, de, idiomas_, avisar, seguir):
     t = _cargar(lambda d, tipo: ctranslate2.Translator(str(carpeta), device=d, compute_type=tipo, intra_threads=HILOS),
                 lambda t: t.translate_batch([["eng_Latn", "▁Hi", "</s>"]], target_prefix=[["spa_Latn"]]))
     textos = [subtitulos.unir(f) for f in frases]
-    unicos = list(dict.fromkeys(textos))
+    unicos = list(dict.fromkeys(x.removeprefix("- ") for x in textos))   # el guion de los diálogos se le quita y se le vuelve a poner
     orden = sorted(unicos, key=len)          # los parecidos de largo juntos: va bastante más rápido
     salen, total, hecho = {}, len(unicos) * len(idiomas_), 0
     for a in idiomas_:
@@ -262,7 +326,7 @@ def traducir(frases, de, idiomas_, avisar, seguir):
                 hechas[x] = sp.decode([sp.token_to_id(p) for p in r.hypotheses[0] if p != meta], skip_special_tokens=True).strip() or x
             hecho += len(tanda)
             avisar("traduciendo", 100 * hecho / total, hechas[tanda[-1]])
-        salen[a] = [subtitulos.repartir(hechas[x], f[0].ini, f[-1].fin) for x, f in zip(textos, frases)]
+        salen[a] = [subtitulos.repartir("- " * x.startswith("- ") + hechas[x.removeprefix("- ")], f[0].ini, f[-1].fin) for x, f in zip(textos, frases)]
     return salen
 
 
@@ -318,15 +382,42 @@ def meter_dentro(ruta, srts, destino, seguir):
         raise ErrorUsuario("No queda sitio en el disco para la copia." if "No space left" in dicho else "No he podido meter los subtítulos dentro del vídeo.")
 
 
-def subtitular(ruta, pista, canales, habla, calidad, idiomas_, dentro, carpeta, avisar, seguir):
-    """Todo el recorrido. Devuelve (idioma hablado, archivos). idiomas_ lleva códigos y «original»."""
+def de_los_que_trae(ruta, elegido, idioma, subs, duracion, idiomas_, avisar, seguir):
+    """(idioma, {idioma: subtítulos}) sin escuchar nada, o None si esa pista no sirve."""
+    avisar("sacando", None, None)
+    base = sacar_subs(ruta, elegido, duracion, seguir)
+    if not base:
+        return None
+    pedidos = list(dict.fromkeys(idioma if i == "original" else i for i in idiomas_))
+    listas = {idioma: base}
+    for i in pedidos:   # si ya viene hecho en ese idioma, mejor que traducirlo
+        n = None if i in listas else elegir_sub([s for s in subs if s["idioma"] == i], i)
+        if n is not None and (hechos := sacar_subs(ruta, n, duracion, seguir)):
+            listas[i] = hechos
+    if faltan := [i for i in pedidos if i not in listas]:
+        frases = subtitulos.frases_de_subs(base)
+        if not frases:
+            return None
+        listas.update({i: subtitulos.montar(f) for i, f in traducir(frases, idioma, faltan, avisar, seguir).items()})
+    return idioma, listas
+
+
+def subtitular(ruta, a, t, carpeta, avisar, seguir):
+    """Todo el recorrido. Devuelve (idioma de partida, si sale de los subtítulos que traía, archivos). t["idiomas"] lleva códigos y «original»."""
+    idiomas_, dentro = t["idiomas"], t["dentro"] and a["video"]
     ruta = Path(ruta)
     if not ruta.is_file():
         raise ErrorUsuario("El archivo ya no está donde estaba.")
-    hablado, frases = escuchar(ruta, pista, canales, habla, calidad, avisar, seguir)
+    trae = t["sub"] is not None and de_los_que_trae(ruta, t["sub"], a["subs"][t["sub"]]["idioma"] or t["habla"], a["subs"], a["duracion"],
+                                                    idiomas_, avisar, seguir)
+    if trae:
+        hablado, listas = trae
+    else:
+        # si los que traía no valen, el idioma que se dijo era el de ellos, no el del audio
+        hablado, frases = escuchar(ruta, t["pista"], a["pistas"][t["pista"]]["canales"], t["habla"] if t["sub"] is None else None, t["calidad"], avisar, seguir)
+        faltan = [i for i in dict.fromkeys(idiomas_) if i not in ("original", hablado)]
+        listas = {i: subtitulos.montar(f) for i, f in {hablado: frases, **(traducir(frases, hablado, faltan, avisar, seguir) if faltan else {})}.items()}
     pedidos = list(dict.fromkeys(hablado if i == "original" else i for i in idiomas_))
-    faltan = [i for i in pedidos if i != hablado]
-    listas = {hablado: frases, **(traducir(frases, hablado, faltan, avisar, seguir) if faltan else {})}
     avisar("guardando", None, None)
     hechos = []
     try:
@@ -334,9 +425,9 @@ def subtitular(ruta, pista, canales, habla, calidad, idiomas_, dentro, carpeta, 
             r = hueco(carpeta, ruta.stem, f".{i}.srt")
             hechos.append((i, r))
             # con BOM: si no, algunas teles y reproductores viejos destrozan los acentos
-            r.write_text(subtitulos.a_srt(subtitulos.montar(listas[i])), encoding="utf-8-sig", newline="\r\n")
+            r.write_text(subtitulos.a_srt(listas[i]), encoding="utf-8-sig", newline="\r\n")
         if not dentro:
-            return hablado, [str(r) for _, r in hechos]
+            return hablado, bool(trae), [str(r) for _, r in hechos]
         peli = hueco(carpeta, f"{ruta.stem} (subtitulada)", ".mkv")
         try:
             meter_dentro(ruta, hechos, peli, seguir)
@@ -345,7 +436,7 @@ def subtitular(ruta, pista, canales, habla, calidad, idiomas_, dentro, carpeta, 
             raise
         for _, r in hechos:
             r.unlink()
-        return hablado, [str(peli)]
+        return hablado, bool(trae), [str(peli)]
     except BaseException:
         for _, r in hechos:
             r.unlink(missing_ok=True)

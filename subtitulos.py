@@ -143,12 +143,80 @@ def montar(lista_frases):
 def en_lineas(texto):
     """Una línea, o dos parecidas de largo."""
     m = linea_max(texto)
+    if "\n" in texto:   # ya viene partido de casa
+        return texto
+    if texto.startswith("- ") and texto.count(" - ") == 1:   # hablan dos: cada uno en su línea
+        return texto.replace(" - ", "\n- ")
     if len(texto) <= m:
         return texto
     cortes = [x.end() for x in re.finditer(r"\s+", texto)] or list(range(1, len(texto)))
     cortes = [i for i in cortes if max(len(texto[:i].strip()), len(texto[i:])) <= m] or cortes
     c = min(cortes, key=lambda i: max(len(texto[:i].strip()), len(texto[i:])) - 5 * _gusto(texto[:i]))
     return texto[:c].strip() + "\n" + texto[c:].strip()
+
+
+# ---------- los que ya trae la película ----------
+
+TIEMPO = re.compile(r"(\d+):(\d\d):(\d\d)[,.](\d{3})\s*-->\s*(\d+):(\d\d):(\d\d)[,.](\d{3})[^\n]*\n?")
+ETIQUETAS = re.compile(r"</?(?:[bius]|font|c|v|ruby|rt|lang)\b[^>\n]*>|\{\\[^}\n]*\}", re.I)
+DIBUJO = re.compile(r"^\s*m\s+-?[\d.]+\s+-?[\d.]+\s+[lbmnsc]\b", re.I)   # los .ass también dibujan carteles
+RUIDOS = re.compile(r"\[[^\]]*\]|（[^）]*）|\([^a-záéíóúñü)]*\)|^\s*[-–—]?\s*\([^)]*\)\s*$|[♪♫]+")
+QUIEN = re.compile(r"^((?:[-–—]\s*)?)[A-ZÁÉÍÓÚÑÜ][A-ZÁÉÍÓÚÑÜ0-9 .'#&-]{1,24}:(?=\s|$)")
+
+
+def de_srt(texto):
+    """Lee un .srt. Sin etiquetas ni dibujos, y sin las capas repetidas de los .ass."""
+    trozos, salen = TIEMPO.split(texto.replace("\r", "")), []
+    for i in range(1, len(trozos), 9):
+        h = [int(n) for n in trozos[i:i + 8]]
+        ini, fin = (h[j] * 3600 + h[j + 1] * 60 + h[j + 2] + h[j + 3] / 1000 for j in (0, 4))
+        cuerpo = re.sub(r"\n\s*\d+\s*$", "", trozos[i + 8]) if i + 9 < len(trozos) else trozos[i + 8]
+        lineas = [re.sub(r"\s+", " ", x.replace("\\h", " ")).strip() for x in ETIQUETAS.sub("", cuerpo).split("\n")]
+        t = "\n".join(x for x in lineas if x and not DIBUJO.match(x))
+        if t and fin > ini:
+            salen.append(Sub(ini, fin, t))
+    salen.sort(key=lambda s: s.ini)
+    limpios = []
+    for s in salen:
+        igual = next((x for x in limpios[-4:] if x.texto == s.texto and s.ini <= x.fin + .05), None)
+        if igual:
+            igual.fin = max(igual.fin, s.fin)
+        else:
+            limpios.append(s)
+    return limpios
+
+
+def frases_de_subs(subs):
+    """Junta otra vez las frases que estaban partidas en varios subtítulos, para traducirlas enteras. Fuera ruidos y nombres de quien habla."""
+    partes = []
+    for s in subs:
+        voces = []
+        for x in s.texto.split("\n"):
+            x = QUIEN.sub(r"\1", RUIDOS.sub("", x)).strip()
+            if not re.search(r"\w", x):
+                continue
+            x = re.sub(r"^[-–—]\s*", "- ", x)
+            if voces and not x.startswith("- "):
+                voces[-1] += ("" if ANCHO.search(x[:1]) else " ") + x
+            else:
+                voces.append(x)
+        total, llevo = sum(map(len, voces)), 0
+        for v in voces:
+            a = s.ini + (s.fin - s.ini) * llevo / total
+            llevo += len(v)
+            partes.append((a, s.ini + (s.fin - s.ini) * llevo / total, v))
+    # en chino o japonés no suelen llevar puntos: ahí cada subtítulo va por su cuenta
+    con_puntos = sum(bool(FIN.search(v)) for _, _, v in partes) > len(partes) * .2
+    grupos = []
+    for a, b, v in partes:
+        ps = repartir(v, a, b)
+        if not ANCHO.search(v[:1]):
+            ps[0].texto = " " + ps[0].texto
+        if grupos and con_puntos and not v.startswith("- "):
+            grupos[-1] += ps
+        else:
+            grupos.append(ps)
+    return [f for g in grupos for f in frases(g)]
 
 
 def _hora(s):
