@@ -388,13 +388,15 @@ def abrir_ventana(url):
     def cargada():
         ventana.dom.document.events.drop += DOMEventHandler(soltado, prevent_default=True)
 
-    ancho, alto = 1240, 860
+    ancho, alto, x, y = 1240, 860, None, None
     if sys.platform == "win32":
         import ctypes
-        ancho, alto = (min(n, ctypes.windll.user32.GetSystemMetrics(i) - m) for n, i, m in ((ancho, 0, 40), (alto, 1, 80)))
+        pantalla = [ctypes.windll.user32.GetSystemMetrics(i) for i in (0, 1)]
+        ancho, alto = min(ancho, pantalla[0] - 40), min(alto, pantalla[1] - 80)
+        x, y = (pantalla[0] - ancho) // 2, max(0, (pantalla[1] - 48 - alto) // 2)   # centrada, sin contar la barra de tareas
 
     try:
-        ventana = webview.create_window("Atomic Sub", url, js_api=Puente(), width=ancho, height=alto, min_size=(420, 560), background_color="#000000")
+        ventana = webview.create_window("Atomic Sub", url, js_api=Puente(), width=ancho, height=alto, x=x, y=y, min_size=(420, 560), background_color="#000000")
         ventana.events.loaded += cargada
         if sys.platform == "win32":
             ventana.events.shown += titulo_negro
