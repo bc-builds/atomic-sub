@@ -210,9 +210,9 @@ addEventListener('drop', e => {
 
 // ---- versión nueva: se baja sola; aquí solo se avisa ----
 async function mirarNovedad() {
-  const n = (await api('/api/novedad').catch(() => null))?.version;
-  if (!n) return;
-  $('novedad').firstElementChild.textContent = `Versión ${n} lista. Se instala al cerrar la app.`;
+  const { version: n, sola } = await api('/api/novedad').catch(() => null) ?? {};
+  if (!n || $('novedad').querySelector('button').disabled) return;
+  $('novedad').firstElementChild.textContent = `Hay versión nueva: ${n}. ${sola ? 'Se instala sola al cerrar' : 'No se ha podido instalar sola'}`;
   $('novedad').hidden = false;
 }
 $('novedad').lastElementChild.onclick = async ev => {
@@ -226,8 +226,16 @@ $('novedad').lastElementChild.onclick = async ev => {
 void mirarNovedad();
 setInterval(mirarNovedad, 60e3);
 
+// ---- lo que ha cambiado: sale una sola vez tras actualizarse ----
+function contarCambios(lineas) {
+  if (!lineas.length) return;
+  $('cambios').querySelector('ul').replaceChildren(...lineas.map(l => crear('li', '', l)));
+  $('cambios').showModal();
+  void api('/api/novedades', 'POST', {}).catch(() => {});
+}
+
 $('elegir').disabled = true;
-fallar(api('/api/estado').then(s => { sistema = s; $('elegir').disabled = false; void recoger(); return mirar(); }));
+fallar(api('/api/estado').then(s => { sistema = s; contarCambios(s.novedades); $('elegir').disabled = false; void recoger(); return mirar(); }));
 
 // ---- lo que llega del clic derecho en el Explorador ----
 async function recoger() {

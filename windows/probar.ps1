@@ -36,6 +36,35 @@ $json = ConvertTo-Json -Depth 5 @{ tag_name = 'v99.0.1'; assets = @(@{ name = 'n
 $web = Start-Process python "-m http.server 9124 --bind 127.0.0.1 --directory `"$falsa`"" -PassThru -WindowStyle Hidden
 $env:ATOMIC_SUB_VERSIONES = 'http://127.0.0.1:9124/lista.json'
 
+function Quieto { -not (Get-Process instalador*, 'Atomic-Sub-Instalador*' -ErrorAction SilentlyContinue) }
+function Fecha { (Get-Item "$app\python" -ErrorAction SilentlyContinue).CreationTime }
+function Abrir { Start-Process "$app\python\Atomic Sub.exe" "-I `"$app\escritorio.py`"" -WorkingDirectory $app; Esperar 'se abre' 90 { (Ventana) -and (Estado) } }
+
+# --- quien tiene la primera version con clic derecho, ya publicada, llega solo a esta
+$esta = (Get-Item $Instalador).BaseName -replace '.*-'
+Invoke-WebRequest https://github.com/bc-builds/atomic-sub/releases/download/v0.2.7/Atomic-Sub-Instalador-0.2.7.exe -OutFile vieja.exe
+Start-Process .\vieja.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+Abrir
+if ((Estado).version -ne '0.2.7') { throw 'No es la vieja' }
+Set-Content "$datos\mio.txt" 'mis cosas'
+Esperar 'la 0.2.7 baja esta' 90 { (Invoke-RestMethod "$url/api/novedad").version -eq '99.0.1' }
+Remove-Item $escritorio
+(Ventana).CloseMainWindow() | Out-Null
+Esperar 'y al cerrarla se pone' 180 { (Test-Path "$app\version.txt") -and (Get-Content "$app\version.txt") -eq $esta -and (Quieto) }
+if (Proceso) { throw 'Se ha vuelto a abrir' }
+if (Test-Path $escritorio) { throw 'Ha vuelto a poner el icono' }
+if ((Get-Content "$datos\mio.txt") -ne 'mis cosas') { throw 'Ha perdido los datos' }
+Abrir
+Esperar 'ensena las novedades' 30 { Test-Path "$datos\novedades.txt" }
+Start-Sleep 2; Captura '9-novedades'
+Proceso | Stop-Process -Force
+Abrir
+if ((Estado).novedades) { throw 'Las novedades salen dos veces' }
+Write-Host 'ok: las novedades salen una sola vez'
+Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait
+Esperar 'fuera la vieja' 60 { -not (Test-Path "$app\python") -and -not (Test-Path $datos) -and -not (Test-Path $menu) }
+Start-Sleep 3
+
 Start-Process $Instalador
 Esperar 'se abre el instalador' 60 { Asistente }
 Start-Sleep 2; Captura '1-inicio'
@@ -51,7 +80,8 @@ try {
   Esperar 'abre su propia ventana' 30 { Ventana }
   Start-Sleep 4; Captura '4-app'
   $mia = (Estado).version
-  if (-not $mia) { throw 'No sabe que version es' }
+  if ($mia -ne $esta) { throw "Dice que es la $mia" }
+  if ((Estado).novedades) { throw 'Recien instalada no tiene que ensenar novedades' }
 
   $flac = "$env:TEMP\jfk.flac"
   Invoke-WebRequest https://raw.githubusercontent.com/SYSTRAN/faster-whisper/master/tests/data/jfk.flac -OutFile $flac
@@ -87,6 +117,8 @@ try {
   if (@(Proceso).Count -ne 1) { throw 'El clic derecho deja otra copia' }
 
   Esperar 'baja la version nueva sola' 60 { (Invoke-RestMethod "$url/api/novedad").version -eq '99.0.1' }
+  Start-Sleep 62; Captura '10-aviso'   # la pagina mira cada minuto
+  Set-Content "$datos\mio.txt" 'mis cosas'
   Remove-Item $escritorio; $antes = (Proceso).Id
   Api novedad @{} | Out-Null
   Start-Sleep 7; Captura '6-actualizando'
@@ -94,11 +126,26 @@ try {
   if (Test-Path $escritorio) { throw 'Al actualizarse ha vuelto a poner el icono que habia quitado' }
 
   Esperar 'la vuelve a tener lista' 60 { (Invoke-RestMethod "$url/api/novedad").version -eq '99.0.1' }
-  $fecha = (Get-Item $app\python).CreationTime
+  $fecha = Fecha
   (Ventana).CloseMainWindow() | Out-Null
-  Esperar 'al cerrar la ventana se actualiza por detras' 120 { (Test-Path $app\python) -and (Get-Item $app\python).CreationTime -ne $fecha -and -not (Get-Process instalador* -ErrorAction SilentlyContinue) }
+  Esperar 'al cerrar la ventana se actualiza por detras' 120 { (Fecha) -and (Fecha) -ne $fecha -and (Quieto) }
   if (Proceso) { throw 'Al cerrarla se ha vuelto a abrir' }
   if (-not (Test-Path $menu)) { throw 'Ha perdido el acceso directo' }
+
+  if ((Get-Content "$datos\mio.txt") -ne 'mis cosas') { throw 'Ha perdido los datos' }
+
+  # --- la 99 no se ha puesto ninguna de las dos veces (es este mismo instalador): ya no insiste
+  Start-Sleep 3
+  Abrir
+  $n = Invoke-RestMethod "$url/api/novedad"
+  if ($n.version -ne '99.0.1' -or $n.sola) { throw "Deberia haberse rendido: $($n | ConvertTo-Json -Compress)" }
+  $fecha = Fecha
+  (Ventana).CloseMainWindow() | Out-Null
+  Esperar 'se cierra' 30 { -not (Proceso) }
+  for ($i = 0; $i -lt 30; $i++) { if (-not (Quieto) -or (Fecha) -ne $fecha) { throw 'Insiste una tercera vez' }; Start-Sleep -Milliseconds 500 }
+  Write-Host 'ok: a los dos fallos no insiste'
+  $r = Get-Content "$datos\registro.txt" -Raw -Encoding utf8
+  foreach ($d in "Tengo la $esta; la .ltima publicada es la 99.0.1", 'intento 1\)', 'intento 2\)', 'no se ha instalado \(intento 2 de 2\)') { if ($r -notmatch $d) { throw "Falta en el registro: $d" } }
 
   # --- clic derecho en varias a la vez, con la app cerrada
   $env:ATOMIC_SUB_VERSIONES = 'http://127.0.0.1:9124/nada.json'

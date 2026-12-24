@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 import uuid
 import zipfile
@@ -20,6 +21,54 @@ NUEVA = modelos.DATOS / "nueva"   # nueva/<versión>: bajada entera y lista para
 # La del instalador de Windows se actualiza con el instalador nuevo; las demás, con el zip
 INSTALADA = Path(sys.executable).name.lower() == "atomic sub.exe"
 CLAVE = "instalador.exe" if INSTALADA else "app.py"
+INTENTOS = 2   # si una versión falla tantas veces, ya no se intenta sola: queda el botón
+APUNTES = modelos.DATOS / "actualizaciones.txt"   # «versión intentos» de la última que se ha intentado
+DIARIO = modelos.DATOS / "instalador.txt"         # lo que cuenta el instalador de Windows
+
+
+def apuntar(texto):
+    print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {texto}", flush=True)
+
+
+def intentos(version):
+    try:
+        v, n = APUNTES.read_text(encoding="utf-8").split()
+        return int(n) if v == version else 0
+    except (OSError, ValueError):
+        return 0
+
+
+def contar(version):
+    n = intentos(version) + 1
+    modelos.DATOS.mkdir(parents=True, exist_ok=True)
+    APUNTES.write_text(f"{version} {n}", encoding="utf-8")
+    return n
+
+
+def agotada(version):
+    return intentos(version) >= INTENTOS
+
+
+def apagando():
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    return bool(ctypes.windll.user32.GetSystemMetrics(0x2000))   # Windows se está cerrando
+
+
+def al_abrir():
+    """Deja dicho qué versión es y, si la última actualización no se puso, por qué."""
+    mia = instalada()
+    if not mia:
+        return
+    apuntar(f"Versión {mia}")
+    n = lista()
+    if n and intentos(n):
+        apuntar(f"La versión {n} no se ha instalado (intento {intentos(n)} de {INTENTOS})")
+        try:
+            print(*DIARIO.read_text(encoding="utf-8-sig", errors="replace").splitlines()[-8:], sep="\n", flush=True)
+        except OSError:
+            pass
 
 
 def numeros(texto):
@@ -44,10 +93,10 @@ def lista():
 
 
 def buscar():
-    """Mira si hay versión nueva y la baja. Sin red o con el repo privado no pasa nada: otra vez será."""
-    mia = instalada()
+    """Mira si hay versión nueva y la baja. False si no ha habido manera de llegar: conviene volver pronto."""
+    mia, n = instalada(), None
     if not mia:
-        return
+        return True
     for d in NUEVA.glob("*"):   # la que se acaba de poner
         if numeros(d.name) <= numeros(mia):
             shutil.rmtree(d, ignore_errors=True)
@@ -55,9 +104,13 @@ def buscar():
         pet = urllib.request.Request(LISTA, headers={"Accept": "application/vnd.github+json", "User-Agent": "atomic-sub"})
         with urllib.request.urlopen(pet, timeout=15) as r:
             v = json.load(r)
-        n = v["tag_name"].removeprefix("v")
+        n = ".".join(map(str, numeros(v["tag_name"].removeprefix("v"))))
+        apuntar(f"Tengo la {mia}; la última publicada es la {n}")
         if numeros(n) <= max(numeros(mia), numeros(lista() or "")):
-            return
+            return True
+        if agotada(n):
+            apuntar(f"La {n} ya ha fallado {INTENTOS} veces: no insisto")
+            return True
         z = next(a for a in v["assets"] if a["name"].endswith(".exe" if INSTALADA else ".zip") and (a.get("digest") or "").startswith("sha256:"))
         medio = modelos.DATOS / f".nueva-{uuid.uuid4().hex}"
         try:
@@ -73,18 +126,24 @@ def buscar():
                 with zipfile.ZipFile(bajado) as f:
                     f.extractall(medio)
             NUEVA.mkdir(parents=True, exist_ok=True)
-            (medio / "atomic-sub").replace(NUEVA / ".".join(map(str, numeros(n))))   # de golpe: nunca aparece a medias
+            (medio / "atomic-sub").replace(NUEVA / n)   # de golpe: nunca aparece a medias
         finally:
             shutil.rmtree(medio, ignore_errors=True)
-    except (OSError, ValueError, KeyError, StopIteration, zipfile.BadZipFile) as e:
-        print(f"Sin actualizar: {e!r}", file=sys.stderr)
+        apuntar(f"Versión {n} bajada y comprobada")
+    except OSError as e:   # sin red, GitHub caído, sin sitio…
+        apuntar(f"No he podido mirar o bajar la versión nueva: {e!r}")
+        return False
+    except (ValueError, KeyError, StopIteration, zipfile.BadZipFile) as e:
+        apuntar(f"La versión {n} no vale: {e!r}" + (f" (intento {contar(n)} de {INTENTOS})" if n else ""))
+    return True
 
 
 def poner():
     """Cambia los archivos de la app por los nuevos. Si algo falla, los deja como estaban. True si se ha puesto."""
     n = lista()
-    if not n:
+    if not n or apagando():
         return False
+    apuntar(f"Poniendo la versión {n} (intento {contar(n)})")
     de, copia = NUEVA / n, modelos.DATOS / "anterior"
     # version.txt el último: si se corta la luz a mitad, al abrir se vuelve a poner
     rutas = sorted((f.relative_to(de) for f in de.rglob("*") if f.is_file()), key=lambda r: r.name == "version.txt")
@@ -105,7 +164,7 @@ def poner():
             puestos.append(r)
             medio.replace(fin)
     except OSError as e:
-        print(f"No he podido poner la versión {n}: {e}", file=sys.stderr)
+        apuntar(f"No he podido poner la versión {n}: {e}")
         for r in puestos:
             (AQUI / r).with_name(r.name + ".nuevo").unlink(missing_ok=True)
             if (copia / r).is_file():
@@ -118,12 +177,19 @@ def poner():
 
 def al_cerrar(reabrir_):
     """Lo último que hace la app: ponerse la versión nueva, si la hay, y abrirse otra vez si se lo han pedido."""
+    n = lista()
+    toca = n and not apagando() and (reabrir_ or not agotada(n))   # con el botón se intenta siempre
     if not INSTALADA:
-        poner()
+        if toca:
+            poner()
         if reabrir_:
             reabrir([x for x in sys.argv[1:] if not os.path.exists(x)])   # las películas ya no
-    elif n := lista():
-        subprocess.Popen([str(NUEVA / n / CLAVE), "/SUPPRESSMSGBOXES", "/NORESTART", *(["/SILENT", "/REABRIR=1"] if reabrir_ else ["/VERYSILENT"])])
+    elif toca:
+        try:
+            apuntar(f"Instalando la versión {n} (intento {contar(n)})")   # sin poder contarlo no se lanza: insistiría siempre
+            subprocess.Popen([str(NUEVA / n / CLAVE), "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={DIARIO}", *(["/SILENT", "/REABRIR=1"] if reabrir_ else ["/VERYSILENT"])])
+        except OSError as e:
+            apuntar(f"No se ha podido lanzar el instalador: {e!r}")
 
 
 def reabrir(args=None):

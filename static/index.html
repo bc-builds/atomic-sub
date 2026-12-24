@@ -14,7 +14,7 @@
   <p class="lema"><img src="/static/logo.svg" alt="" width="56" height="56"><span class="banda">atomic sub_</span></p>
   <h1><span class="banda">Suelta<br>la peli</span><span class="cursor" aria-hidden="true"></span></h1>
   <div class="caja">
-    <div id="novedad" role="status" hidden><p></p><button type="button" class="accion">Reiniciar ahora</button></div>
+    <div id="novedad" role="status" hidden><p></p><button type="button" class="accion">Actualizar</button></div>
     <p class="intro"><span class="banda">La escucho en su idioma y te escribo los subtítulos. Una o una temporada entera. No sale nada de tu ordenador.</span></p>
     <button id="elegir" class="lleno">Elegir película</button>
     <input id="archivos" type="file" multiple hidden accept="video/*,audio/*,.mkv,.ts,.m2ts,.avi,.flv,.wmv">
@@ -23,6 +23,11 @@
   </div>
   <section id="trabajos" class="casillas" aria-label="Subtítulos"></section>
 </main>
+<dialog id="cambios" aria-labelledby="cambios-t">
+  <h2 id="cambios-t">Novedades</h2>
+  <ul></ul>
+  <form method="dialog"><button class="lleno">Vale</button></form>
+</dialog>
 <div id="soltar" hidden aria-hidden="true"><span>Suéltala</span></div>
 <script src="/static/app.js"></script>
 </body>

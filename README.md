@@ -44,6 +44,9 @@ Con cada cambio en `main`, GitHub Actions (`.github/workflows/version.yml`) mont
 (instala, subtitula, se actualiza y se desinstala) y los publica en **Releases**. Si algo falla, no publica.
 
 La app baja la versión nueva por detrás y la instala al cerrarla. Solo si el repositorio es público: en privado GitHub no deja verla.
+La app mira si hay versión nueva al abrirse y cada 6 horas, comprueba su SHA-256 y la pone al cerrarla. A los dos fallos deja de insistir con esa.
+Lo que cambia para quien la usa se apunta en `static/novedades.json` con un `n` más alto: sale una vez tras actualizarse.
+
 Con el repositorio clonado no se toca nada: ahí se actualiza con `git pull`.
 
 ## Límites

@@ -30,6 +30,7 @@ PUERTO = 8775
 DESCARGAS = Path(os.environ.get("ATOMIC_SUB_CARPETA", Path.home() / "Downloads" / "Atomic Sub"))
 TEMPORAL = modelos.DATOS / "temporal"
 REGISTRO = modelos.DATOS / "registro.txt"   # donde escribe la versión instalada, que no tiene consola
+VISTAS = modelos.DATOS / "novedades.txt"     # hasta qué novedad se ha enseñado
 CALIDADES = ["rapida", "buena", "maxima"]
 ACTIVOS = ("cola", "marcha")
 
@@ -39,6 +40,7 @@ archivos: dict[str, dict] = {}             # lo que has soltado. La página solo
 trabajos: dict[str, dict] = {}
 cerrojo = threading.RLock()
 ventana = None
+novedades: list[str] = []                  # lo que ha cambiado desde la última vez, hasta que se enseña
 en_navegador = False                       # sin ventana propia
 entrantes: list[dict] = []                 # lo que llega de fuera (clic derecho en el Explorador) y la página aún no ha recogido
 reinicio = threading.Event()               # han pedido reabrirla con la versión nueva
@@ -182,7 +184,7 @@ def inicio():
 @app.get("/api/estado")
 def estado():
     return jsonify(
-        app="atomic-sub", version=actualizar.instalada(), archivos=len(archivos), grafica=motor.hay_grafica(), faltaGrafica=motor.falta_nvidia(),
+        app="atomic-sub", version=actualizar.instalada(), archivos=len(archivos), grafica=motor.hay_grafica(), faltaGrafica=motor.falta_nvidia(), novedades=novedades,
         calidades=[{"id": c, "bytes": modelos.MODELOS[c][1], "bajado": modelos.bajado(c)} for c in CALIDADES],
         traductor={"bytes": modelos.MODELOS["traductor"][1], "bajado": modelos.bajado("traductor")},
         aTraducir=[{"id": i, "nombre": nombre(i)} for i in A_TRADUCIR],
@@ -191,7 +193,15 @@ def estado():
 
 @app.get("/api/novedad")
 def novedad():
-    return jsonify(version=actualizar.lista())
+    v = actualizar.lista()
+    return jsonify(version=v, sola=bool(v) and not actualizar.agotada(v))
+
+
+@app.post("/api/novedades")
+def novedades_vistas():
+    novedades.clear()
+    VISTAS.write_text(str(ultima_novedad()), encoding="utf-8")
+    return "", 204
 
 
 @app.post("/api/novedad")
@@ -209,8 +219,28 @@ def poner_novedad():
 
 def vigilar():
     while True:
-        actualizar.buscar()
-        time.sleep(6 * 3600)
+        time.sleep(6 * 3600 if actualizar.buscar() else 600)
+
+
+def leer_novedades():
+    return json.loads((actualizar.AQUI / "static" / "novedades.json").read_text(encoding="utf-8"))
+
+
+def ultima_novedad():
+    return max(x["n"] for x in leer_novedades())
+
+
+def preparar_novedades():
+    """Lo que ha cambiado desde lo último que se enseñó. Recién instalada, nada: todo es nuevo."""
+    usada = any((modelos.DATOS / x).exists() for x in ("ventana", "modelos", "nueva"))
+    try:
+        vista = int(VISTAS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        vista = 0 if usada else ultima_novedad()
+        if not usada:
+            modelos.DATOS.mkdir(parents=True, exist_ok=True)
+            VISTAS.write_text(str(vista), encoding="utf-8")
+    novedades[:] = [l for x in leer_novedades() if x["n"] > vista for l in x["lineas"]]
 
 
 @app.post("/api/mostrar")
@@ -483,9 +513,12 @@ def main():
         except OSError:
             webbrowser.open(url)
         return
-    if not actualizar.INSTALADA and actualizar.poner():   # se quedó pendiente: la última vez no se cerró bien
+    actualizar.al_abrir()
+    pendiente = actualizar.lista()
+    if not actualizar.INSTALADA and pendiente and not actualizar.agotada(pendiente) and actualizar.poner():   # se quedó pendiente: la última vez no se cerró bien
         servidor.close()
         return actualizar.reabrir()
+    preparar_novedades()
     threading.Thread(target=vigilar, daemon=True).start()
     shutil.rmtree(TEMPORAL, ignore_errors=True)
     TEMPORAL.mkdir(parents=True, exist_ok=True)
@@ -502,7 +535,11 @@ def main():
                 webbrowser.open(url)
             if actualizar.INSTALADA:   # sin ventana ni consola no habría forma de cerrarla
                 import ctypes
-                ctypes.windll.user32.MessageBoxW(None, "Atomic Sub está abierta en tu navegador.\n\nCierra este aviso cuando acabes y se cerrará.", "Atomic Sub", 0x40)
+                aviso = threading.Thread(daemon=True, target=ctypes.windll.user32.MessageBoxW, args=(
+                    None, "Atomic Sub está abierta en tu navegador.\n\nCierra este aviso cuando acabes y se cerrará.", "Atomic Sub", 0x40))
+                aviso.start()
+                while aviso.is_alive() and not reinicio.wait(1):
+                    pass
             else:
                 while hilo.is_alive() and not reinicio.wait(1):
                     pass
