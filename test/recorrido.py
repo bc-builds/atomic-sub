@@ -35,7 +35,7 @@ def esperar(que, mirar, segundos):
                 return r
         except OSError:
             pass
-        time.sleep(1)
+        time.sleep(2)
     sys.exit(f"MAL: {que}")
 
 
@@ -73,8 +73,8 @@ if ventana:
         return True
     esperar("tiene su ventana", abierta, 60)
 
-with urllib.request.urlopen(AUDIO) as r:
-    a = api("/api/subir?nombre=jfk.flac", r.read(), "application/octet-stream")
+audio = esperar("baja el audio de prueba", lambda: urllib.request.urlopen(AUDIO, timeout=30).read(), 180)   # a veces GitHub dice que esperes
+a = api("/api/subir?nombre=jfk.flac", audio, "application/octet-stream")
 api("/api/trabajos", {"archivo": a["id"], "pista": 0, "habla": None, "idiomas": ["es", "original"], "calidad": "rapida"})
 t = esperar("acaba de subtitular", lambda: next((t for t in api("/api/trabajos") if t["estado"] not in ("cola", "marcha")), None), 900)
 assert t["estado"] == "listo", t

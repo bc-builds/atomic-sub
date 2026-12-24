@@ -45,7 +45,7 @@ function Abrir { Start-Process "$app\python\Atomic Sub.exe" "-I `"$app\escritori
 
 # --- quien tiene la primera version con clic derecho, ya publicada, llega solo a esta
 $esta = (Get-Item $Instalador).BaseName -replace '.*-'
-Invoke-WebRequest https://github.com/bc-builds/atomic-sub/releases/download/v0.2.7/Atomic-Sub-Instalador-0.2.7.exe -OutFile vieja.exe
+Invoke-WebRequest https://github.com/bc-builds/atomic-sub/releases/download/v0.2.7/Atomic-Sub-Instalador-0.2.7.exe -OutFile vieja.exe -MaximumRetryCount 8 -RetryIntervalSec 20
 Start-Process .\vieja.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
 Abrir
 if ((Estado).version -ne '0.2.7') { throw 'No es la vieja' }
@@ -88,7 +88,7 @@ try {
   if ((Estado).novedades) { throw 'Recien instalada no tiene que ensenar novedades' }
 
   $flac = "$env:TEMP\jfk.flac"
-  Invoke-WebRequest https://raw.githubusercontent.com/SYSTRAN/faster-whisper/master/tests/data/jfk.flac -OutFile $flac
+  Invoke-WebRequest https://raw.githubusercontent.com/SYSTRAN/faster-whisper/master/tests/data/jfk.flac -OutFile $flac -MaximumRetryCount 8 -RetryIntervalSec 20
   $a = Invoke-RestMethod "$url/api/subir?nombre=jfk.flac" -Method Post -Headers @{ 'X-Atomic' = 'sub' } -ContentType application/octet-stream -InFile $flac
   Api trabajos @{ archivo = $a.id; pista = 0; idiomas = @('es'); calidad = 'rapida' } | Out-Null
   Esperar 'subtitula' 900 { @(Invoke-RestMethod "$url/api/trabajos")[0].estado -notin 'cola', 'marcha' }
