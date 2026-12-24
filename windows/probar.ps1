@@ -90,13 +90,14 @@ try {
   $flac = "$env:TEMP\jfk.flac"
   Invoke-WebRequest https://raw.githubusercontent.com/SYSTRAN/faster-whisper/master/tests/data/jfk.flac -OutFile $flac -MaximumRetryCount 8 -RetryIntervalSec 20
   $a = Invoke-RestMethod "$url/api/subir?nombre=jfk.flac" -Method Post -Headers @{ 'X-Atomic' = 'sub' } -ContentType application/octet-stream -InFile $flac
-  Api trabajos @{ archivo = $a.id; pista = 0; idiomas = @('es'); calidad = 'rapida'; nombres = 'Americanoz, Kennedy' } | Out-Null
+  Api trabajos @{ archivo = $a.id; pista = 0; idiomas = @('es'); calidad = 'rapida'; limpia = $true; nombres = 'Americanoz, Kennedy' } | Out-Null
   Esperar 'subtitula' 900 { @(Invoke-RestMethod "$url/api/trabajos")[0].estado -notin 'cola', 'marcha' }
   $t = @(Invoke-RestMethod "$url/api/trabajos")[0]
   if ($t.estado -ne 'listo') { throw "Trabajo: $($t.error)" }
   $srt = Get-Content "$env:USERPROFILE\Downloads\Atomic Sub\jfk.es.srt" -Raw -Encoding utf8
   Write-Host $srt
   if ($srt -notmatch 'pa.s') { throw 'Eso no son los subtitulos' }
+  if (-not (Get-ChildItem "$datos\modelos\voz\mdx-net\*.onnx")) { throw 'No ha separado la voz' }
   if ((Get-Content "$datos\aprendido.json" -Raw -Encoding utf8) -notmatch 'Kennedy') { throw 'No se apunta los nombres' }
   Start-Sleep 2; Captura '5-subtitulada'
 

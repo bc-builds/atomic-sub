@@ -91,6 +91,28 @@ def pulir(texto, idioma, origen=""):
     return texto
 
 
+def la_mejor(una, otra, ventaja=.5):
+    """De dos escuchas de lo mismo, en cada rato la más segura. En la duda, la primera."""
+    ratos, salen = [], []
+    for ini, fin in sorted((p.ini, p.fin) for p in una + otra):
+        if ratos and ini - ratos[-1][1] < .3:
+            ratos[-1][1] = max(ratos[-1][1], fin)
+        else:
+            ratos.append([ini, fin])
+    vale = lambda ps: -math.inf if en_bucle(unir(ps)) else sum(p.seg - .45 for p in ps)
+    i = j = 0
+    una, otra = (sorted(ps, key=lambda p: p.ini + p.fin) for ps in (una, otra))
+    for _, fin in ratos:
+        a, b = i, j
+        while i < len(una) and (una[i].ini + una[i].fin) / 2 <= fin:
+            i += 1
+        while j < len(otra) and (otra[j].ini + otra[j].fin) / 2 <= fin:
+            j += 1
+        A, B = una[a:i], otra[b:j]
+        salen += B if vale(B) > vale(A) + ventaja else A
+    return salen
+
+
 def linea_max(texto):
     return LINEA // 2 if len(ANCHO.findall(texto)) > len(texto) / 3 else LINEA
 

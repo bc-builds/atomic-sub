@@ -105,7 +105,7 @@ def donde_guardar(a):
 
 # ---------- trabajos ----------
 
-GUARDA = ("id", "archivo", "pista", "sub", "habla", "idiomas", "calidad", "dentro", "estado", "error", "hablado", "traia", "hechos", "segundos", "caidas", "dudas", "nombres")
+GUARDA = ("id", "archivo", "pista", "sub", "habla", "idiomas", "calidad", "dentro", "estado", "error", "hablado", "traia", "hechos", "segundos", "caidas", "dudas", "nombres", "limpia")
 
 
 def hay_activos():
@@ -252,6 +252,7 @@ def estado():
     return jsonify(
         app="atomic-sub", player=atomicplayer.programa() is not None, version=actualizar.instalada(), archivos=len(archivos), grafica=motor.hay_grafica(), faltaGrafica=motor.falta_nvidia(), novedades=novedades,
         calidades=[{"id": c, "bytes": modelos.MODELOS[c][1], "bajado": modelos.bajado(c)} for c in CALIDADES],
+        voz={"bytes": modelos.MODELOS["voz"][1], "bajado": modelos.bajado("voz")},
         traductor={"bytes": modelos.MODELOS["traductor"][1], "bajado": modelos.bajado("traductor")},
         aTraducir=[{"id": i, "nombre": nombre(i)} for i in A_TRADUCIR],
         habla=sorted(({"id": i, "nombre": n[0]} for i, n in IDIOMAS.items()), key=lambda x: x["nombre"].replace("Á", "A")))
@@ -388,7 +389,7 @@ def crear():
         raise ErrorUsuario("Elige al menos un idioma para los subtítulos.")
     if sub is not None and not (a["subs"][sub]["idioma"] or habla):
         raise ErrorUsuario("Dime en qué idioma están los subtítulos que trae.")
-    t = {"id": uuid.uuid4().hex, "archivo": a["id"], "pista": pista, "sub": sub, "habla": habla, "idiomas": idiomas_, "calidad": d["calidad"],
+    t = {"id": uuid.uuid4().hex, "archivo": a["id"], "pista": pista, "sub": sub, "habla": habla, "idiomas": idiomas_, "calidad": d["calidad"], "limpia": bool(d.get("limpia")),
          "dentro": bool(d.get("dentro"))}
     t["caidas"] = 0
     if isinstance(d.get("nombres"), str):   # lo que hay en la casilla manda: también para quitar los que sobren

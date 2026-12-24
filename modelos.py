@@ -21,6 +21,7 @@ MODELOS = {
     "buena": ("mobiuslabsgmbh/faster-whisper-large-v3-turbo", 1_621_000_000, _WHISPER),
     "maxima": ("Systran/faster-whisper-large-v3", 3_091_000_000, _WHISPER),
     "traductor": ("Nextcloud-AI/madlad400-3b-mt-ct2-int8", 2_972_000_000, ["config.json", "shared_vocabulary.json", "tokenizer.json", "model.bin"]),
+    "voz": ("Eddycrack864/audio-separator-models", 67_000_000, ["mdx-net/UVR-MDX-NET-Voc_FT.onnx"]),
 }
 _EN = {"traductor": "traductor-madlad"}   # carpeta, si no se llama igual
 _VIEJAS = {"traductor": "traductor"}      # la del traductor de antes: se quita cuando ya está el nuevo
@@ -95,6 +96,7 @@ def traer(nombre, avance=lambda pct: None, seguir=lambda: None):
 
     for f, bytes_ in tam.items():
         fin, medio = dir_ / f, dir_ / (f + ".parte")
+        fin.parent.mkdir(parents=True, exist_ok=True)
         if not fin.is_file():
             _insistir(lambda: bajar(f, bytes_, medio), seguir)
             medio.replace(fin)

@@ -53,8 +53,9 @@ Con el repositorio clonado no se toca nada: ahí se actualiza con `git pull`.
 
 ## Límites
 
-- Traduce frase a frase, sin ver la escena: a veces falla en el tú/usted, el género, los chistes y las frases hechas.
+- Traduce frase a frase, sin ver la escena: a veces falla en el tú/usted, el género, los chistes y las frases hechas. Probado con diálogos de películas reales: ni dándole la frase anterior ni con un modelo que ve la escena entera (TranslateGemma 4B) salía mejor.
 - Con gente hablando a la vez, música encima o susurros se le escapan cosas. Las canciones, a ratos.
+- Si hay mucha música o ruido, marca «separar la voz»: la escucha también sin la música y se queda, rato a rato, con lo más seguro. Falla menos (en las pruebas, de 25 a 19 palabras de cada 100), pero tarda casi el triple y baja 67 MB. Separar va siempre con el procesador, también con gráfica: puede ser la mitad de lo que dura la película.
 - Lo que no ha oído claro lo escucha otra vez; si sigue dudando te lo dice en «Dudas»: ahí oyes el trozo, lo corriges y se guarda en el archivo. Lo que casi seguro es inventado no lo pone.
 - Los nombres propios los oye mal: escríbelos en «Nombres que salen». Se los guarda para toda la serie, y se apunta los que corrijas en «Dudas», igual que tus traducciones. Todo en `aprendido.json`, en tu ordenador.
 - Si adivina mal el idioma, díselo en «En qué idioma hablan».
@@ -69,4 +70,4 @@ Con el repositorio clonado no se toca nada: ahí se actualiza con `git pull`.
 ## Créditos
 
 [Whisper](https://github.com/openai/whisper), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), CTranslate2,
-[MADLAD-400](https://huggingface.co/google/madlad400-3b-mt) de Google (Apache 2.0), FFmpeg y la fuente JetBrains Mono (OFL).
+[MADLAD-400](https://huggingface.co/google/madlad400-3b-mt) de Google (Apache 2.0), el separador de voz de [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) (MIT), FFmpeg y la fuente JetBrains Mono (OFL).

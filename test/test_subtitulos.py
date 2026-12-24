@@ -102,6 +102,23 @@ class Pruebas(unittest.TestCase):
         self.assertEqual(len(s.leer(s.a_srt(s.corregir(subs, 3, 5, "Vete a casa.", "a --> b\n\n7")))), 4)
         self.assertIsNone(s.corregir(subs, 3, 5, "Otra cosa.", "x"))
 
+    def test_pulir(self):
+        for mal, bien in {"Yo pagaría 2!": "¡Yo pagaría 2!", "Hola. Vienes?": "Hola. ¿Vienes?", "¿Será el Sr. Garrison?": "¿Será el Sr. Garrison?", "Sr. García, viene?": "¿Sr. García, viene?",
+                          "¿Qué... qué es esto?": "¿Qué... qué es esto?", "Bueno, ¿vienes?": "Bueno, ¿vienes?", "- Va? - No!": "- ¿Va? - ¡No!", "¡Ni hablar?!": "¡Ni hablar?!", "?": "?",
+                          "Llegó a Ellis , cambió .": "Llegó a Ellis, cambió.", "Son las 2 : 00 .": "Son las 2:00.", "la cosa es esa.": "La cosa es esa.", "...y luego": "...y luego"}.items():
+            self.assertEqual(s.pulir(mal, "es", "X"), bien)
+        self.assertEqual(s.pulir("Tu viens ?", "fr", "X"), "Tu viens ?")
+        self.assertEqual(s.pulir("vale", "es", "ok"), "vale")
+
+    def test_la_mejor(self):
+        def dicho(texto, ini, seg):
+            return [Palabra(p.ini, p.fin, p.texto, seg) for p in palabras(texto, ini)]
+        una = dicho("esto se oye bien", 0, .9) + dicho("esto fatal de verdad", 10, .5) + dicho("nada de bucles", 20, .6)
+        otra = dicho("esto se oye bueno", 0, .92) + dicho("esto genial de verdad", 10, .9) + dicho("una sección de " * 5, 20, .9) + dicho("solo aquí", 30, .9)
+        self.assertEqual(s.unir(s.la_mejor(una, otra)), "esto se oye bien esto genial de verdad nada de bucles solo aquí")
+        self.assertEqual(s.la_mejor(una, []), una)
+        self.assertEqual(s.la_mejor([], otra[:4]), otra[:4])
+
 
 if __name__ == "__main__":
     unittest.main()
