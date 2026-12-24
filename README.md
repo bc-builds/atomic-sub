@@ -36,7 +36,7 @@ y los subtítulos van a `Descargas/Atomic Sub`.
 | Buena | Whisper large-v3-turbo | 1,6 GB |
 | La mejor | Whisper large-v3 | 3,1 GB |
 
-Traducir pide además el traductor, 1,4 GB. Con una gráfica **NVIDIA** la usa sola (baja 1,2 GB más la primera vez); con AMD o Intel va con el procesador, más lento.
+Traducir pide además el traductor, 3 GB. Con una gráfica **NVIDIA** la usa sola (baja 1,2 GB más la primera vez); con AMD o Intel va con el procesador, más lento.
 
 Los modelos están en `%LOCALAPPDATA%\Atomic Sub` (en Mac y Linux, `~/.atomic-sub`). Se puede borrar esa carpeta para recuperar sitio.
 
@@ -55,6 +55,7 @@ Con el repositorio clonado no se toca nada: ahí se actualiza con `git pull`.
 
 - Traduce frase a frase, sin ver la escena: a veces falla en el tú/usted, el género, los chistes y las frases hechas.
 - Con gente hablando a la vez, música encima o susurros se le escapan cosas. Las canciones, a ratos.
+- Lo que no ha oído claro lo escucha otra vez; si sigue dudando te lo dice en «Dudas», con el minuto. Lo que casi seguro es inventado no lo pone.
 - Si adivina mal el idioma, díselo en «En qué idioma hablan».
 
 ## Por dentro
@@ -67,4 +68,4 @@ Con el repositorio clonado no se toca nada: ahí se actualiza con `git pull`.
 ## Créditos
 
 [Whisper](https://github.com/openai/whisper), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), CTranslate2,
-[NLLB-200](https://huggingface.co/facebook/nllb-200-distilled-1.3B) de Meta (CC-BY-NC: solo para uso no comercial), FFmpeg y la fuente JetBrains Mono (OFL).
+[MADLAD-400](https://huggingface.co/google/madlad400-3b-mt) de Google (Apache 2.0), FFmpeg y la fuente JetBrains Mono (OFL).

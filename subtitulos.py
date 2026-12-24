@@ -27,6 +27,7 @@ class Palabra:
     ini: float
     fin: float
     texto: str   # con su espacio delante, si lo lleva
+    seg: float = 1.0   # lo segura que está de haberla oído bien, de 0 a 1
 
 
 @dataclass
@@ -38,6 +39,29 @@ class Sub:
 
 def unir(palabras):
     return re.sub(r"\s+", " ", "".join(p.texto for p in palabras)).strip()
+
+
+def seguridad(palabras):
+    return sum(p.seg for p in palabras) / max(len(palabras), 1)
+
+
+def en_bucle(texto):
+    """Whisper y el traductor, cuando se pierden, repiten lo mismo una y otra vez."""
+    t = re.findall(r"\w+", texto.lower())
+    tres = list(zip(t, t[1:], t[2:]))
+    return any(a == b == c == d for a, b, c, d in zip(t, t[1:], t[2:], t[3:])) or (len(tres) > 5 and len(set(tres)) < len(tres) * .6) \
+        or bool(re.search(r"(.{2,12}?)\1{4,}", texto))
+
+
+def faltas(origen, traducido):
+    """Cuántas cosas huelen mal en una traducción: números cambiados, frases de más, bucles, trozos perdidos…"""
+    cifras = lambda x: sorted(re.findall(r"\d+", re.sub(r"(?<=\d)[.,\s](?=\d{3}\b)", "", x)))
+    trozos = lambda x: len(re.findall(r"[.?!…。？！]+(?=\s|$|[\"”’»)])", ABREVIATURA.sub(" ", x))) or 1
+    a, b = len(origen), len(traducido)
+    denso = bool(ANCHO.search(origen))
+    return (not re.search(r"\w", traducido)) * 5 + (not set(cifras(origen)) <= set(cifras(traducido))) * 2 + (trozos(traducido) > trozos(origen)) * 2 \
+        + (en_bucle(traducido) and not en_bucle(origen)) * 3 + (b > (7 if denso else 2.2) * a + 15) + (a > 25 and b < a * (.8 if denso else .4)) \
+        + (origen == traducido and len(origen.split()) > 3)
 
 
 def linea_max(texto):

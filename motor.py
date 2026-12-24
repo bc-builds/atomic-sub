@@ -1,4 +1,4 @@
-"""El trabajo de verdad: mirar el archivo, escuchar (Whisper), traducir (NLLB) y guardar los subtítulos."""
+"""El trabajo de verdad: mirar el archivo, escuchar (Whisper), traducir (MADLAD-400) y guardar los subtítulos."""
 import ctypes
 import gc
 import hashlib
@@ -223,7 +223,49 @@ def _cargar(crear, probar):
 
 def _clave(ruta, pista, habla, calidad):
     s = os.stat(ruta)
-    return hashlib.sha256(f"{Path(ruta).resolve()}|{s.st_size}|{s.st_mtime_ns}|{pista}|{habla}|{calidad}".encode()).hexdigest()[:32]
+    return hashlib.sha256(f"{Path(ruta).resolve()}|{s.st_size}|{s.st_mtime_ns}|{pista}|{habla}|{calidad}|2".encode()).hexdigest()[:32]
+
+
+# Medido con frases reales y ruido encima: por debajo de .5 casi todas están mal; de .5 a .7, una de cada cuatro; por encima de .8, ninguna
+INVENTADO, DUDOSO = .45, .7
+
+
+def repasar(m, audio, idioma, palabras, avisar, seguir):
+    """Segunda escucha, solo de lo que hace falta y aislado del resto: donde hay voz y no salió texto, y donde salió con dudas."""
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+    dura = len(audio) / RITMO
+    zonas = []
+    for v in get_speech_timestamps(audio, VadOptions(threshold=.35, min_silence_duration_ms=400, speech_pad_ms=200)):
+        va, fin = v["start"] / RITMO, v["end"] / RITMO
+        for p in [p for p in palabras if p.fin > va and p.ini < fin] + [Palabra(fin, fin, "")]:
+            if p.ini - va > 1.2:
+                zonas.append([va, p.ini])
+            va = max(va, p.fin)
+    zonas += [[f[0].ini, f[-1].fin] for f in subtitulos.frases(palabras) if subtitulos.seguridad(f) < DUDOSO]
+    juntas = []
+    for a, b in sorted(zonas):
+        if juntas and a - juntas[-1][1] < .5:
+            juntas[-1][1] = max(b, juntas[-1][1])
+        else:
+            juntas.append([a, b])
+    # con tope, para que una película ruidosa no tarde el doble: primero lo más largo
+    juntas = sorted(sorted(juntas, key=lambda z: z[0] - z[1])[:max(10, int(dura / 60))])
+    for i, (a, b) in enumerate(juntas):
+        seguir()
+        avisar("repasando", 100 * i / len(juntas), None)
+        de = max(a - .4, 0)
+        trozos, _ = m.transcribe(audio[int(de * RITMO):int((b + .4) * RITMO)], language=idioma, beam_size=5, word_timestamps=True,
+                                 vad_filter=False, condition_on_previous_text=False)
+        dentro = lambda p: a - .1 <= (p.ini + p.fin) / 2 <= b + .1
+        nuevas = [Palabra(round(de + float(p.start), 2), round(de + float(min(p.end, p.start + 2)), 2), p.word, round(float(p.probability), 2))
+                  for t in trozos for p in t.words or [] if p.word.strip()]
+        nuevas, viejas = [p for p in nuevas if dentro(p)], [p for p in palabras if dentro(p)]
+        texto = subtitulos.unir(nuevas)
+        pide = subtitulos.seguridad(viejas) + .08 if viejas else .6
+        if len(texto) > 5 and subtitulos.seguridad(nuevas) >= pide and not subtitulos.en_bucle(texto) and not subtitulos.INVENTOS.search(texto) \
+                and sum(p.seg - INVENTADO for p in nuevas) > sum(p.seg - INVENTADO for p in viejas):
+            palabras = sorted([p for p in palabras if not dentro(p)] + nuevas, key=lambda p: p.ini)
+    return palabras
 
 
 apuntar_ya = None   # mientras escucha: deja apuntado por dónde va, para cuando hay que cerrar sin esperar
@@ -254,24 +296,25 @@ def escuchar(ruta, pista, canales, habla, calidad, avisar, seguir):
     m = _cargar(lambda d, t: WhisperModel(str(carpeta), device=d, compute_type=t, cpu_threads=HILOS, local_files_only=True),
                 lambda m: m.detect_language(np.zeros(RITMO, np.float32)))
     seguir()
-    trozos, info = m.transcribe(
+    dura, hasta, visto = len(audio) / RITMO, desde, time.monotonic()
+    trozos, info = ((), None) if idioma and dura - desde < .5 else m.transcribe(
         audio[int(desde * RITMO):], language=idioma, beam_size=5, word_timestamps=True,
         vad_filter=True, vad_parameters={"min_silence_duration_ms": 700},
         # sin arrastrar el texto anterior: en películas evita que se quede repitiendo la misma frase
         condition_on_previous_text=False, hallucination_silence_threshold=2,
         # el principio suele ser música y logos: para saber el idioma se escuchan varios trozos con voz
         language_detection_segments=8, language_detection_threshold=.8)
-    dura, hasta, visto = len(audio) / RITMO, desde, time.monotonic()
     OIDOS.mkdir(parents=True, exist_ok=True)
 
     def apuntar():
         if hasta <= desde:
             return
         nuevo = medio.with_suffix(".tmp")
-        nuevo.write_text(json.dumps({"idioma": info.language, "hasta": hasta, "palabras": [[p.ini, p.fin, p.texto] for p in palabras]},
+        nuevo.write_text(json.dumps({"idioma": idioma, "hasta": hasta, "palabras": [[p.ini, p.fin, p.texto, p.seg] for p in palabras]},
                                     ensure_ascii=False), encoding="utf-8")
         nuevo.replace(medio)
 
+    idioma = info.language if info else idioma
     avisar("escuchando", 100 * desde / dura, None)
     apuntar_ya = apuntar
     try:
@@ -280,12 +323,15 @@ def escuchar(ruta, pista, canales, habla, calidad, avisar, seguir):
             for p in t.words or []:
                 if p.word.strip():
                     ini, fin = desde + float(p.start), desde + float(p.end)
-                    palabras.append(Palabra(round(ini, 2), round(min(fin, ini + 2), 2), p.word))
+                    palabras.append(Palabra(round(ini, 2), round(min(fin, ini + 2), 2), p.word, round(float(p.probability), 2)))
             hasta = desde + float(t.end)
             avisar("escuchando", min(100 * hasta / dura, 100), t.text.strip())
             if time.monotonic() - visto > 5:
                 visto = time.monotonic()
                 apuntar()
+        hasta = dura
+        apuntar()
+        palabras = repasar(m, audio, idioma, palabras, avisar, seguir)
     except Cancelado:
         apuntar()
         raise
@@ -293,13 +339,14 @@ def escuchar(ruta, pista, canales, habla, calidad, avisar, seguir):
         apuntar_ya = None
     del m, trozos, audio
     gc.collect()
-    frases = subtitulos.frases(palabras)
+    # con menos seguridad que esto casi siempre es inventado: mejor un hueco que una mentira
+    frases = [f for f in subtitulos.frases(palabras) if subtitulos.seguridad(f) >= INVENTADO]
     if not frases:
         raise ErrorUsuario("No oigo a nadie hablar en ese audio.")
-    guardado.write_text(json.dumps({"idioma": info.language, "frases": [[[p.ini, p.fin, p.texto] for p in f] for f in frases]},
+    guardado.write_text(json.dumps({"idioma": idioma, "frases": [[[p.ini, p.fin, p.texto, p.seg] for p in f] for f in frases]},
                                    ensure_ascii=False), encoding="utf-8")
     medio.unlink(missing_ok=True)
-    return info.language, frases
+    return idioma, frases
 
 
 # ---------- traducir ----------
@@ -308,34 +355,46 @@ TANDA = 16
 
 
 def traducir(frases, de, idiomas_, avisar, seguir):
-    """{idioma: frases traducidas, con los tiempos de las originales}"""
-    if de not in IDIOMAS:
-        raise ErrorUsuario(f"Hablan en un idioma que no sé traducir ({de}). Prueba solo con «Original».")
+    """({idioma: frases traducidas, con los tiempos de las originales}, las que no han quedado bien ni a la cuarta)"""
     preparar_grafica(avisar, seguir)
     carpeta = modelos.traer("traductor", lambda p: avisar("bajando", p, None), seguir)
     avisar("traduciendo", 0, None)
     from tokenizers import Tokenizer
     sp = Tokenizer.from_file(str(carpeta / "tokenizer.json"))
     t = _cargar(lambda d, tipo: ctranslate2.Translator(str(carpeta), device=d, compute_type=tipo, intra_threads=HILOS),
-                lambda t: t.translate_batch([["eng_Latn", "▁Hi", "</s>"]], target_prefix=[["spa_Latn"]]))
+                lambda t: t.translate_batch([sp.encode("<2es> Hi").tokens]))
     textos = [subtitulos.unir(f) for f in frases]
     unicos = list(dict.fromkeys(x.removeprefix("- ") for x in textos))   # el guion de los diálogos se le quita y se le vuelve a poner
     orden = sorted(unicos, key=len)          # los parecidos de largo juntos: va bastante más rápido
-    salen, total, hecho = {}, len(unicos) * len(idiomas_), 0
+    salen, malas, total, hecho = {}, set(), len(unicos) * len(idiomas_), 0
     for a in idiomas_:
-        meta, hechas = IDIOMAS[a][1], {}
+        hechas = {}
         for i in range(0, len(orden), TANDA):
             seguir()
             tanda = orden[i:i + TANDA]
-            trozos = [[IDIOMAS[de][1], *sp.encode(x, add_special_tokens=False).tokens, "</s>"] for x in tanda]
-            rs = t.translate_batch(trozos, target_prefix=[[meta]] * len(tanda), beam_size=4, no_repeat_ngram_size=4,
-                                   max_decoding_length=min(max(map(len, trozos)) * 2 + 10, 250))
+            trozos = [sp.encode(f"<2{a}> {x}").tokens for x in tanda]
+            # sin premiar las largas: si no, a las frases cortas les añade cosas
+            rs = t.translate_batch(trozos, beam_size=4, num_hypotheses=4, length_penalty=0, max_decoding_length=min(max(map(len, trozos)) * 2 + 10, 250))
             for x, r in zip(tanda, rs):
-                hechas[x] = sp.decode([sp.token_to_id(p) for p in r.hypotheses[0] if p != meta], skip_special_tokens=True).strip() or x
+                # de las cuatro mejores, la primera que no huela mal
+                opciones = [re.sub(r"^[-–—]\s*", "", sp.decode([sp.token_to_id(p) for p in h], skip_special_tokens=True).strip()) for h in r.hypotheses]
+                hechas[x] = min(opciones, key=lambda o: subtitulos.faltas(x, o)) or x
+                if subtitulos.faltas(x, hechas[x]) > 1:
+                    malas.add(x)
             hecho += len(tanda)
             avisar("traduciendo", 100 * hecho / total, hechas[tanda[-1]])
         salen[a] = [subtitulos.repartir("- " * x.startswith("- ") + hechas[x.removeprefix("- ")], f[0].ini, f[-1].fin) for x, f in zip(textos, frases)]
-    return salen
+    return salen, [i for i, x in enumerate(textos) if x.removeprefix("- ") in malas]
+
+
+def dudas(frases, malas, traducidas):
+    """[{t, texto, por}]: lo que conviene mirar, con su segundo. «texto» es lo que va a salir en pantalla."""
+    salen = []
+    for i, (f, g) in enumerate(zip(frases, traducidas)):
+        por = "oido" if subtitulos.seguridad(f) < DUDOSO else "traduccion" if i in malas else None
+        if por:
+            salen.append({"t": f[0].ini, "texto": subtitulos.unir(g)[:200], "por": por})
+    return salen[:300]
 
 
 # ---------- guardar ----------
@@ -391,7 +450,7 @@ def meter_dentro(ruta, srts, destino, seguir):
 
 
 def de_los_que_trae(ruta, elegido, idioma, subs, duracion, idiomas_, avisar, seguir):
-    """(idioma, {idioma: subtítulos}) sin escuchar nada, o None si esa pista no sirve."""
+    """(idioma, {idioma: subtítulos}, dudas) sin escuchar nada, o None si esa pista no sirve."""
     avisar("sacando", None, None)
     base = sacar_subs(ruta, elegido, duracion, seguir)
     if not base:
@@ -402,16 +461,19 @@ def de_los_que_trae(ruta, elegido, idioma, subs, duracion, idiomas_, avisar, seg
         n = None if i in listas else elegir_sub([s for s in subs if s["idioma"] == i], i)
         if n is not None and (hechos := sacar_subs(ruta, n, duracion, seguir)):
             listas[i] = hechos
+    dudosas = []
     if faltan := [i for i in pedidos if i not in listas]:
         frases = subtitulos.frases_de_subs(base)
         if not frases:
             return None
-        listas.update({i: subtitulos.montar(f) for i, f in traducir(frases, idioma, faltan, avisar, seguir).items()})
-    return idioma, listas
+        hechas, malas = traducir(frases, idioma, faltan, avisar, seguir)
+        listas.update({i: subtitulos.montar(f) for i, f in hechas.items()})
+        dudosas = dudas(frases, malas, hechas[faltan[0]])
+    return idioma, listas, dudosas
 
 
 def subtitular(ruta, a, t, carpeta, avisar, seguir):
-    """Todo el recorrido. Devuelve (idioma de partida, si sale de los subtítulos que traía, archivos). t["idiomas"] lleva códigos y «original»."""
+    """Todo el recorrido. Devuelve (idioma de partida, si sale de los subtítulos que traía, archivos, dudas). t["idiomas"] lleva códigos y «original»."""
     idiomas_, dentro = t["idiomas"], t["dentro"] and a["video"]
     ruta = Path(ruta)
     if not ruta.is_file():
@@ -419,12 +481,14 @@ def subtitular(ruta, a, t, carpeta, avisar, seguir):
     trae = t["sub"] is not None and de_los_que_trae(ruta, t["sub"], a["subs"][t["sub"]]["idioma"] or t["habla"], a["subs"], a["duracion"],
                                                     idiomas_, avisar, seguir)
     if trae:
-        hablado, listas = trae
+        hablado, listas, dudosas = trae
     else:
         # si los que traía no valen, el idioma que se dijo era el de ellos, no el del audio
         hablado, frases = escuchar(ruta, t["pista"], a["pistas"][t["pista"]]["canales"], t["habla"] if t["sub"] is None else None, t["calidad"], avisar, seguir)
         faltan = [i for i in dict.fromkeys(idiomas_) if i not in ("original", hablado)]
-        listas = {i: subtitulos.montar(f) for i, f in {hablado: frases, **(traducir(frases, hablado, faltan, avisar, seguir) if faltan else {})}.items()}
+        hechas, malas = traducir(frases, hablado, faltan, avisar, seguir) if faltan else ({}, [])
+        listas = {i: subtitulos.montar(f) for i, f in {hablado: frases, **hechas}.items()}
+        dudosas = dudas(frases, malas, hechas[faltan[0]] if faltan else frases)
     pedidos = list(dict.fromkeys(hablado if i == "original" else i for i in idiomas_))
     avisar("guardando", None, None)
     hechos = []
@@ -435,7 +499,7 @@ def subtitular(ruta, a, t, carpeta, avisar, seguir):
             # con BOM: si no, algunas teles y reproductores viejos destrozan los acentos
             r.write_text(subtitulos.a_srt(listas[i]), encoding="utf-8-sig", newline="\r\n")
         if not dentro:
-            return hablado, bool(trae), [str(r) for _, r in hechos]
+            return hablado, bool(trae), [str(r) for _, r in hechos], dudosas
         peli = hueco(carpeta, f"{ruta.stem} (subtitulada)", ".mkv")
         try:
             meter_dentro(ruta, hechos, peli, seguir)
@@ -444,7 +508,7 @@ def subtitular(ruta, a, t, carpeta, avisar, seguir):
             raise
         for _, r in hechos:
             r.unlink()
-        return hablado, bool(trae), [str(peli)]
+        return hablado, bool(trae), [str(peli)], dudosas
     except BaseException:
         for _, r in hechos:
             r.unlink(missing_ok=True)

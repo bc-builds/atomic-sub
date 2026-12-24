@@ -181,7 +181,7 @@ function frase(t) {
   if (t.estado === 'cancelado') return 'Cancelado';
   if (t.estado === 'error') return t.error;
   if (t.estado === 'listo') return `Listo en ${dura(t.segundos)} / ${t.traia ? 'de los que traía en' : 'hablan en'} ${t.hablado.toLowerCase()} / ${t.hechos.map(h => h.endsWith('.mkv') ? 'copia .mkv' : h.split('.').slice(-2).join('.')).join(', ')} en «${t.carpeta}»`;
-  const que = { preparando: 'Preparando el sonido…', sacando: 'Sacando los subtítulos que trae…', grafica: 'Bajando lo de tu gráfica NVIDIA, solo esta vez', bajando: 'Bajando el modelo, solo esta vez', escuchando: 'Escuchando', traduciendo: 'Traduciendo', guardando: 'Guardando…' }[t.fase] ?? 'Preparando…';
+  const que = { preparando: 'Preparando el sonido…', sacando: 'Sacando los subtítulos que trae…', grafica: 'Bajando lo de tu gráfica NVIDIA, solo esta vez', bajando: 'Bajando el modelo, solo esta vez', escuchando: 'Escuchando', repasando: 'Repasando lo dudoso', traduciendo: 'Traduciendo', guardando: 'Guardando…' }[t.fase] ?? 'Preparando…';
   return que + (t.restante ? ` / quedan ${dura(t.restante)}` : '');
 }
 function pintar(t) {
@@ -201,8 +201,14 @@ function pintar(t) {
   const quitar = boton('Quitar', pide('', 'DELETE'));
   quitar.title = 'Lo quita de aquí, pero los subtítulos se quedan';
   q('.grupo').replaceChildren(...(t.estado === 'cola' || marcha ? [boton('Cancelar', pide('/cancelar'))]
-    : t.estado === 'listo' ? [boton('Ver ▶', pide('/ver')), boton('Carpeta', pide('/carpeta')), quitar]
+    : t.estado === 'listo' ? [boton('Ver ▶', pide('/ver')), boton('Carpeta', pide('/carpeta')), ...(t.dudas.length ? [boton(`Dudas (${t.dudas.length})`, () => verDudas(t))] : []), quitar]
     : [boton('Reintentar', pide('/reintentar')), quitar]));
+}
+function verDudas(t) {
+  const hora = s => [s / 3600, s / 60 % 60, s % 60].map(n => String(Math.floor(n)).padStart(2, '0')).join(':');
+  $('dudas').querySelector('p').textContent = t.dudas.some(d => d.por === 'oido') ? 'Aquí no estoy seguro de haber oído o traducido bien.' : 'Aquí no estoy seguro de haber traducido bien.';
+  $('dudas').querySelector('ol').replaceChildren(...t.dudas.map(d => { const l = crear('li'); l.append(crear('b', '', hora(d.t)), crear('span', '', d.texto)); return l; }));
+  $('dudas').showModal();
 }
 let reloj, activos = false;
 async function mirar() {

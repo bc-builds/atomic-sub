@@ -72,3 +72,11 @@ option::checkmark { display: none; }
 #cierre .grupo > * { flex: 1; }
 .lleno.hueco { background: var(--n); color: var(--b); }
 .lleno.hueco:hover { background: var(--b); color: var(--n); }
+
+/* ---- frases dudosas ---- */
+#dudas { padding: 28px; width: min(640px, calc(100vw - 40px)); max-width: none; }
+#dudas p { margin: 14px 0; }
+#dudas ol { list-style: none; margin: 0 0 24px; padding: 0; max-height: 46vh; overflow: auto; border-block: 1px solid var(--b); }
+#dudas li { display: flex; gap: 18px; padding: 8px 0; font-size: 13px; line-height: 1.6; }
+#dudas b { flex: none; font-variant-numeric: tabular-nums; }
+#dudas .lleno { width: 100%; }

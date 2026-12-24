@@ -2,6 +2,7 @@
 import http.client
 import json
 import os
+import shutil
 import sys
 import time
 import urllib.error
@@ -19,16 +20,22 @@ MODELOS = {
     "rapida": ("Systran/faster-whisper-small", 486_000_000, ["config.json", "tokenizer.json", "vocabulary.txt", "model.bin"]),
     "buena": ("mobiuslabsgmbh/faster-whisper-large-v3-turbo", 1_621_000_000, _WHISPER),
     "maxima": ("Systran/faster-whisper-large-v3", 3_091_000_000, _WHISPER),
-    "traductor": ("OpenNMT/nllb-200-distilled-1.3B-ct2-int8", 1_401_000_000, ["config.json", "shared_vocabulary.json", "tokenizer.json", "model.bin"]),
+    "traductor": ("Nextcloud-AI/madlad400-3b-mt-ct2-int8", 2_972_000_000, ["config.json", "shared_vocabulary.json", "tokenizer.json", "model.bin"]),
 }
+_EN = {"traductor": "traductor-madlad"}   # carpeta, si no se llama igual
+_VIEJAS = {"traductor": "traductor"}      # la del traductor de antes: se quita cuando ya está el nuevo
 
 
 class SinConexion(Exception):
     pass
 
 
+def carpeta(nombre):
+    return CARPETA / _EN.get(nombre, nombre)
+
+
 def bajado(nombre):
-    return (CARPETA / nombre / "listo").is_file()
+    return (carpeta(nombre) / "listo").is_file()
 
 
 def _abrir(url, desde=0):
@@ -56,7 +63,7 @@ def _insistir(hacer, seguir):
 def traer(nombre, avance=lambda pct: None, seguir=lambda: None):
     """La carpeta del modelo; si falta, lo baja. «seguir» lanza una excepción cuando hay que parar."""
     repo, _, archivos = MODELOS[nombre]
-    dir_ = CARPETA / nombre
+    dir_ = carpeta(nombre)
     if bajado(nombre):
         return dir_
     dir_.mkdir(parents=True, exist_ok=True)
@@ -93,4 +100,6 @@ def traer(nombre, avance=lambda pct: None, seguir=lambda: None):
             medio.replace(fin)
         hecho += bytes_
     (dir_ / "listo").write_text(info["sha"])
+    if nombre in _VIEJAS:
+        shutil.rmtree(CARPETA / _VIEJAS[nombre], ignore_errors=True)
     return dir_

@@ -73,6 +73,17 @@ class Pruebas(unittest.TestCase):
         subs = [s.Sub(i * 2, i * 2 + 1.9, t) for i, t in enumerate(["你在哪里", "我在家", "等我一下"])]
         self.assertEqual([s.unir(x) for x in s.frases_de_subs(subs)], ["你在哪里", "我在家", "等我一下"])
 
+    def test_huele_las_malas_traducciones(self):
+        self.assertEqual(s.faltas("What are you doing here?", "¿Qué haces aquí?"), 0)
+        self.assertGreater(s.faltas("What are you doing here?", "¿Qué haces aquí? No sé."), 1)
+        self.assertGreater(s.faltas("It cost 1,500 dollars.", "Costó 1.600 dólares."), 1)
+        self.assertEqual(s.faltas("It cost 1,500 dollars.", "Costó 1.500 dólares."), 0)
+        self.assertEqual(s.faltas("Mr. Otis is here.", "El Sr. Otis está aquí."), 0)
+        self.assertEqual(s.faltas("何をしているの?", "¿Qué estás haciendo?"), 0)
+        self.assertGreater(s.faltas("I told you no.", "Te dije que no, que no, que no, que no, que no, que no."), 1)
+        self.assertTrue(s.en_bucle("フォン・フォン・フォン・フォン・フォン"))
+        self.assertFalse(s.en_bucle("No, no, no. I said no."))
+
 
 if __name__ == "__main__":
     unittest.main()

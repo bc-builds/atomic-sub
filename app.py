@@ -100,7 +100,7 @@ def donde_guardar(a):
 
 # ---------- trabajos ----------
 
-GUARDA = ("id", "archivo", "pista", "sub", "habla", "idiomas", "calidad", "dentro", "estado", "error", "hablado", "traia", "hechos", "segundos", "caidas")
+GUARDA = ("id", "archivo", "pista", "sub", "habla", "idiomas", "calidad", "dentro", "estado", "error", "hablado", "traia", "hechos", "segundos", "caidas", "dudas")
 
 
 def hay_activos():
@@ -124,7 +124,7 @@ def recuperar():
     """Vuelve a poner la lista de la última vez. Lo que quedó a medias sigue solo."""
     try:
         for d in json.loads(COLA.read_text(encoding="utf-8")):
-            t = {**{k: d[k] for k in GUARDA}, "fase": None, "porcentaje": None, "restante": None, "texto": None, "cancelar": False, "turno": ""}
+            t = {"dudas": [], **{k: d[k] for k in GUARDA if k in d}, "fase": None, "porcentaje": None, "restante": None, "texto": None, "cancelar": False, "turno": ""}
             archivos[d["a"]["id"]] = d["a"]
             trabajos[t["id"]] = t
     except (OSError, ValueError, KeyError, TypeError) as e:
@@ -177,8 +177,8 @@ def hacer(t, turno):
         t.update(estado="marcha", creado=time.monotonic())
         guardar()
         avisar("preparando", None, None)
-        hablado, traia, hechos = motor.subtitular(a["ruta"], a, t, donde_guardar(a), avisar, seguir)
-        t.update(hablado=hablado, traia=traia, hechos=hechos, caidas=0, estado="listo", segundos=round(time.monotonic() - t["creado"]))
+        hablado, traia, hechos, dudas = motor.subtitular(a["ruta"], a, t, donde_guardar(a), avisar, seguir)
+        t.update(hablado=hablado, traia=traia, hechos=hechos, dudas=dudas, caidas=0, estado="listo", segundos=round(time.monotonic() - t["creado"]))
     except Cancelado:
         t["estado"] = "cancelado" if t["cancelar"] else "cola"   # al cerrar se queda en pausa
     except Exception as e:   # pase lo que pase, la cola sigue
@@ -203,7 +203,7 @@ def explicar(e):
 
 def publico(t):
     a = archivos[t["archivo"]]
-    return {**{k: t[k] for k in ("id", "archivo", "estado", "fase", "porcentaje", "restante", "texto", "error", "segundos", "traia")},
+    return {**{k: t[k] for k in ("id", "archivo", "estado", "fase", "porcentaje", "restante", "texto", "error", "segundos", "traia", "dudas")},
             "nombre": a["nombre"], "foto": a.get("foto"), "hablado": t["hablado"] and nombre(t["hablado"]),
             "hechos": [os.path.basename(h) for h in t["hechos"]],
             "carpeta": t["hechos"] and Path(t["hechos"][0]).parent.name}
@@ -393,7 +393,7 @@ def crear():
 
 
 def encolar(t):
-    t.update(estado="cola", fase=None, porcentaje=None, restante=None, texto=None, error=None, hablado=None, traia=False, hechos=[], segundos=None,
+    t.update(estado="cola", fase=None, porcentaje=None, restante=None, texto=None, error=None, hablado=None, traia=False, dudas=[], hechos=[], segundos=None,
              cancelar=False, creado=time.monotonic(), turno=uuid.uuid4().hex)
     pool.submit(hacer, t, t["turno"])
 
