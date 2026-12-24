@@ -373,8 +373,9 @@ def traducir(frases, de, idiomas_, avisar, seguir):
             seguir()
             tanda = orden[i:i + TANDA]
             trozos = [sp.encode(f"<2{a}> {x}").tokens for x in tanda]
-            # sin premiar las largas: si no, a las frases cortas les añade cosas
-            rs = t.translate_batch(trozos, beam_size=4, num_hypotheses=4, length_penalty=0, max_decoding_length=min(max(map(len, trozos)) * 2 + 10, 250))
+            # a las frases cortas no se les premia lo largo, que les añade cosas; a las demás sí, que si no se come trozos
+            premio = 0 if max(map(len, trozos)) <= 12 else 1
+            rs = t.translate_batch(trozos, beam_size=4, num_hypotheses=4, length_penalty=premio, max_decoding_length=min(max(map(len, trozos)) * 2 + 10, 250))
             for x, r in zip(tanda, rs):
                 # de las cuatro mejores, la primera que no huela mal
                 opciones = [re.sub(r"^[-–—]\s*", "", sp.decode([sp.token_to_id(p) for p in h], skip_special_tokens=True).strip()) for h in r.hypotheses]

@@ -81,6 +81,7 @@ class Pruebas(unittest.TestCase):
         self.assertEqual(s.faltas("Mr. Otis is here.", "El Sr. Otis está aquí."), 0)
         self.assertEqual(s.faltas("何をしているの?", "¿Qué estás haciendo?"), 0)
         self.assertGreater(s.faltas("I told you no.", "Te dije que no, que no, que no, que no, que no, que no."), 1)
+        self.assertGreater(s.faltas("I forget. What?", "Me olvido."), s.faltas("I forget. What?", "Me olvido. ¿Qué?"))
         self.assertTrue(s.en_bucle("フォン・フォン・フォン・フォン・フォン"))
         self.assertFalse(s.en_bucle("No, no, no. I said no."))
 

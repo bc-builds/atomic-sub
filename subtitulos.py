@@ -54,12 +54,12 @@ def en_bucle(texto):
 
 
 def faltas(origen, traducido):
-    """Cuántas cosas huelen mal en una traducción: números cambiados, frases de más, bucles, trozos perdidos…"""
+    """Cuántas cosas huelen mal en una traducción: números cambiados, frases de más o de menos, bucles, trozos perdidos…"""
     cifras = lambda x: sorted(re.findall(r"\d+", re.sub(r"(?<=\d)[.,\s](?=\d{3}\b)", "", x)))
     trozos = lambda x: len(re.findall(r"[.?!…。？！]+(?=\s|$|[\"”’»)])", ABREVIATURA.sub(" ", x))) or 1
     a, b = len(origen), len(traducido)
     denso = bool(ANCHO.search(origen))
-    return (not re.search(r"\w", traducido)) * 5 + (not set(cifras(origen)) <= set(cifras(traducido))) * 2 + (trozos(traducido) > trozos(origen)) * 2 \
+    return (not re.search(r"\w", traducido)) * 5 + (not set(cifras(origen)) <= set(cifras(traducido))) * 2 + (trozos(traducido) > trozos(origen)) * 2 + (trozos(traducido) < trozos(origen)) \
         + (en_bucle(traducido) and not en_bucle(origen)) * 3 + (b > (7 if denso else 2.2) * a + 15) + (a > 25 and b < a * (.8 if denso else .4)) \
         + (origen == traducido and len(origen.split()) > 3)
 
