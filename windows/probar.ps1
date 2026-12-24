@@ -187,7 +187,8 @@ try {
   Esperar 'sigue sola' 60 { (Ultimo).fase -eq 'escuchando' -or (Ultimo).estado -eq 'listo' }
   if ((Ultimo).estado -eq 'marcha' -and (Ultimo).porcentaje -lt 10) { throw "Ha vuelto a empezar: iba por $iba y va por $((Ultimo).porcentaje)" }
   Write-Host "ok: iba por el $iba % y sigue en el $((Ultimo).porcentaje) %"
-  Esperar 'y acaba' 180 { (Ultimo).estado -eq 'listo' }
+  # el audio repite la misma frase y Whisper lo reintenta todo: segun lo rapido que vaya la maquina, de 85 a mas de 180 s
+  Esperar 'y acaba' 500 { (Ultimo).estado -eq 'listo' }
   Captura '12-lista'
 } finally {
   if (Test-Path "$datos\registro.txt") { Write-Host '--- registro'; Get-Content "$datos\registro.txt" -Encoding utf8 }
