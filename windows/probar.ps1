@@ -194,8 +194,8 @@ try {
   if (-not $s.suelto -or $s.idioma -ne 'en') { throw "No entiende el .srt: $($s | ConvertTo-Json -Compress)" }
   Api trabajos @{ archivo = $a.id; pista = 0; suelto = $s.id; idiomas = @('original'); calidad = 'buena' } | Out-Null
   Esperar 'cuadra un .srt desfasado' 60 { (Ultimo).estado -notin 'cola', 'marcha' }
-  $c = Ultimo; $srt = Get-Content "$env:USERPROFILE\Downloads\Atomic Sub\hora.en.srt" -Raw -Encoding utf8; Write-Host $c.cuadre; Write-Host $srt.Substring(0, 80)
-  if ($c.cuadre -notmatch 'iban (19|20),\d s atrasados' -or $srt -notmatch '00:00:0[23],\d+ -->') { throw "No lo cuadra: $($c.error)" }
+  $c = Ultimo; $hora = Get-Content "$env:USERPROFILE\Downloads\Atomic Sub\hora.en.srt" -Raw -Encoding utf8; Write-Host $c.cuadre; Write-Host $hora.Substring(0, 80)
+  if ($c.cuadre -notmatch 'iban (19|20),\d s atrasados' -or $hora -notmatch '00:00:0[23],\d+ -->') { throw "No lo cuadra: $($c.error)" }
   Invoke-RestMethod "$url/api/trabajos/$($c.id)" -Method Delete -Headers @{ 'X-Atomic' = 'sub' } | Out-Null
 
   # --- oir un trozo y corregirlo
