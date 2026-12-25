@@ -93,7 +93,7 @@ def pulir(texto, idioma, origen=""):
 
 def ratos_flojos(palabras, dura, todos=False, rato=120):
     """[(ini, fin)] de lo que conviene escuchar otra vez, cortando en silencios. Medido: con un 3 % de palabras muy dudosas
-    ya mejora siempre; con menos, nunca."""
+    ya mejora siempre; con menos, casi nunca (la excepción: música floja que se come sílabas sin que se note en las dudas)."""
     cortes, huecos = [0.0], sorted({(b.ini - a.fin, (a.fin + b.ini) / 2) for a, b in zip(palabras, palabras[1:]) if b.ini - a.fin > .3}, reverse=True)
     while dura - cortes[-1] > rato * 1.5:
         ideal = cortes[-1] + rato
