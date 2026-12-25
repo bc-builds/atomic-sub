@@ -24,6 +24,7 @@ y los subtítulos van a `Descargas/Atomic Sub`.
   reproductores los cogen solos. Nunca pisa un archivo que ya exista.
 - «Meterlos dentro» hace además una copia `.mkv` con los subtítulos dentro, sin recomprimir la imagen.
 - Si la película ya trae subtítulos en texto, los traduce sin escucharla, que es mucho más rápido. Los que son imagen (Blu-ray, DVD) no los puede leer.
+- «Los dos a la vez» pone en el mismo archivo lo que dicen (encima, en cursiva) y la traducción (debajo), cortados por el mismo sitio.
 - ¿Tienes ya unos subtítulos (`.srt`, `.ass`, `.vtt`) pero van desfasados? Suéltalos con la película: mira cuándo hablan y los pone en hora, también si son de una
   copia a otra velocidad (24/25 fps) o con escenas de más o de menos. No transcribe nada, así que tarda alrededor de un minuto y da igual el idioma. Si no son de esa película, lo dice.
   Con pocas frases o casi sin voces claras se le puede escapar un corte.

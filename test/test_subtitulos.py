@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import subtitulos as s
-from subtitulos import Palabra
+from subtitulos import Palabra, Sub
 
 
 def palabras(texto, ini=0.0, ritmo=.3):
@@ -133,6 +133,19 @@ class Pruebas(unittest.TestCase):
         self.assertTrue(a < ps[400].ini and b > ps[419].fin and 60 < b - a < 260)
         self.assertFalse(any(p.ini < x < p.fin for p in ps for x in (a, b)))   # nunca parte una palabra
         self.assertEqual(s.ratos_flojos([], 50, True), [(0, 50)])
+
+    def test_dos_a_la_vez(self):
+        en = [Palabra(i * .4, i * .4 + .35, " " + w) for i, w in enumerate("I never thought you would come back, but here you are, standing in my kitchen like nothing happened.".split())]
+        es = s.repartir("Nunca pensé que volverías, pero aquí estás, de pie en mi cocina como si no hubiera pasado nada.", 0, en[-1].fin)
+        l = s.montar_juntos({"en": [en], "es": [es]})
+        self.assertEqual([(x.ini, x.fin) for x in l["en"]], [(x.ini, x.fin) for x in l["es"]])
+        juntos = s.dos_a_la_vez(l["en"], l["es"])
+        self.assertEqual(juntos[0].texto, "<i>I never thought you would come back,</i>\nNunca pensé que volverías,")
+        self.assertTrue(all(x.texto.count("\n") <= 3 for x in juntos))
+        # cortados distinto: cada original va con la traducción con la que más coincide, y los ruidos sobran
+        raros = s.dos_a_la_vez([Sub(1, 2, "<i>Hi.</i>"), Sub(2.1, 4, "How are you?"), Sub(6, 7, "[door]"), Sub(8, 9, "Bye")], [Sub(1.2, 3.9, "Hola. ¿Qué tal?")])
+        self.assertEqual([x.texto for x in raros], ["<i>Hi. How are you?</i>\nHola. ¿Qué tal?", "<i>Bye</i>"])
+        self.assertEqual(s.dos_a_la_vez([Sub(1, 2, "本当に")], [Sub(1, 2, "¿Sí?")])[0].texto, "本当に\n¿Sí?")
 
     def test_la_mejor(self):
         def dicho(texto, ini, seg):

@@ -112,7 +112,7 @@ def donde_guardar(a):
 
 # ---------- trabajos ----------
 
-GUARDA = ("id", "archivo", "pista", "sub", "habla", "idiomas", "calidad", "dentro", "estado", "error", "hablado", "traia", "hechos", "segundos", "caidas", "dudas", "nombres", "limpia", "suelto", "cuadre")
+GUARDA = ("id", "archivo", "pista", "sub", "habla", "idiomas", "calidad", "dentro", "estado", "error", "hablado", "traia", "hechos", "segundos", "caidas", "dudas", "nombres", "limpia", "suelto", "cuadre", "dos")
 
 
 def hay_activos():
@@ -136,7 +136,7 @@ def recuperar():
     """Vuelve a poner la lista de la última vez. Lo que quedó a medias sigue solo."""
     try:
         for d in json.loads(COLA.read_text(encoding="utf-8")):
-            t = {"dudas": [], "nombres": [], "suelto": None, "cuadre": None, **{k: d[k] for k in GUARDA if k in d}, "fase": None, "porcentaje": None, "restante": None, "texto": None, "cancelar": False, "turno": ""}
+            t = {"dudas": [], "nombres": [], "suelto": None, "cuadre": None, "dos": False, **{k: d[k] for k in GUARDA if k in d}, "fase": None, "porcentaje": None, "restante": None, "texto": None, "cancelar": False, "turno": ""}
             if not isinstance(t.get("limpia"), str):   # de cuando era una casilla
                 t["limpia"] = "si" if t.get("limpia") else "auto"
             archivos[d["a"]["id"]] = d["a"]
@@ -405,7 +405,7 @@ def crear():
     if not suelto and sub is not None and not (a["subs"][sub]["idioma"] or habla):
         raise ErrorUsuario("Dime en qué idioma están los subtítulos que trae.")
     t = {"id": uuid.uuid4().hex, "archivo": a["id"], "pista": pista, "sub": sub, "habla": habla, "idiomas": idiomas_, "calidad": d["calidad"], "limpia": d["limpia"] if d.get("limpia") in ("si", "no") else "auto",
-         "dentro": bool(d.get("dentro")), "suelto": suelto}
+         "dentro": bool(d.get("dentro")), "suelto": suelto, "dos": bool(d.get("dos"))}
     if suelto:
         shutil.copyfile(TEMPORAL / f"{suelto['id']}.srt", TEMPORAL / f"{t['id']}.srt")
     t["caidas"] = 0
@@ -498,8 +498,10 @@ def carpeta(id):
 # ---------- corregir las dudas ----------
 
 def srts_de(t):
-    """{idioma: .srt}. Si van dentro del vídeo, las copias que se guardaron al hacerlo."""
-    rutas = [Path(h) for h in t["hechos"] if h.endswith(".srt")] or sorted(TEMPORAL.glob(f"{t['id']}.*.srt"))
+    """{idioma: .srt}. Si van dentro del vídeo o con dos idiomas a la vez, las copias que se guardaron al hacerlo."""
+    if t["dos"] and not all(os.path.isfile(h) for h in t["hechos"]):
+        return {}
+    rutas = not t["dos"] and [Path(h) for h in t["hechos"] if h.endswith(".srt")] or sorted(TEMPORAL.glob(f"{t['id']}.*.srt"))
     return {r.name.split(".")[-2]: r for r in rutas if r.is_file()}
 
 
@@ -594,28 +596,37 @@ def aprender_de(t, cambios):
 
 
 def guardar_corregidos(t, rutas, nuevos):
-    peli = next((Path(h) for h in t["hechos"] if h.endswith(".mkv")), None)
-    if not peli or not nuevos:
+    if not nuevos:
+        return
+    peli, dos = next((Path(h) for h in t["hechos"] if h.endswith(".mkv")), None), t["dos"]
+    orden = motor.que_salen(t["idiomas"], t["hablado"], dos)
+    listas = {i: nuevos.get(i) or motor.leer_srt(r) for i, r in rutas.items()}
+    cambian = [i for i in orden if i in nuevos or (dos and t["hablado"] in nuevos)]
+    if not peli:
+        archivos_ = {Path(h).name.split(".")[-2]: Path(h) for h in t["hechos"]}
+        for i in cambian:
+            motor.escribir_srt(archivos_[i], motor.componer(listas, t["hablado"], i, dos))
+    elif not peli.is_file():
+        raise ErrorUsuario("El vídeo ya no está: lo has movido o borrado.")
+    else:
+        meter_corregidos(t, peli, {i: motor.componer(listas, t["hablado"], i, dos) for i in orden})
+    if peli or dos:
         for i, subs in nuevos.items():
             motor.escribir_srt(rutas[i], subs)
-        return
-    if not peli.is_file():
-        raise ErrorUsuario("El vídeo ya no está: lo has movido o borrado.")
 
+
+def meter_corregidos(t, peli, van):
+    """Rehace la copia de la película, y solo si sale entera la cambia por la de antes."""
     def seguir():
         if cerrando.is_set():
             raise ErrorUsuario("Se está cerrando.")
-    # van dentro del vídeo: hay que rehacer la copia, y solo si sale entera se cambia por la de antes
-    orden = list(dict.fromkeys(t["hablado"] if i == "original" else i for i in t["idiomas"]))
-    medias = {i: TEMPORAL / f"{uuid.uuid4().hex}.srt" for i in nuevos}
+    medias = {i: TEMPORAL / f"{uuid.uuid4().hex}.srt" for i in van}
     copia = motor.hueco(peli.parent, f"{peli.stem} (corrigiendo)", ".mkv")
     try:
         for i, r in medias.items():
-            motor.escribir_srt(r, nuevos[i])
-        motor.meter_dentro(peli, [(i, medias.get(i, rutas[i])) for i in orden], copia, seguir, cambia=len(orden))
+            motor.escribir_srt(r, van[i])
+        motor.meter_dentro(peli, list(medias.items()), copia, seguir, cambia=len(van))
         copia.replace(peli)
-        for i, r in medias.items():
-            r.replace(rutas[i])
     finally:
         for r in (copia, *medias.values()):
             r.unlink(missing_ok=True)

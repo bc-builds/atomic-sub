@@ -733,13 +733,24 @@ def meter_dentro(ruta, srts, destino, seguir, cambia=0):
         raise ErrorUsuario("No queda sitio en el disco para la copia." if "No space left" in dicho else "No he podido meter los subtítulos dentro del vídeo.")
 
 
-def de_los_que_trae(ruta, elegido, idioma, subs, duracion, idiomas_, avisar, seguir):
+def que_salen(idiomas_, hablado, dos):
+    """Los idiomas de los archivos. Con los dos a la vez, el original ya va en los demás."""
+    salen = list(dict.fromkeys(hablado if i == "original" else i for i in idiomas_))
+    return [i for i in salen if i != hablado] or salen if dos else salen
+
+
+def componer(listas, hablado, idioma, dos):
+    """Lo que va al archivo de ese idioma."""
+    return subtitulos.dos_a_la_vez(listas[hablado], listas[idioma]) if dos and idioma != hablado else listas[idioma]
+
+
+def de_los_que_trae(ruta, elegido, idioma, subs, duracion, idiomas_, avisar, seguir, dos=False):
     """(idioma, {idioma: subtítulos}, dudas) sin escuchar nada, o None si esa pista no sirve."""
     avisar("sacando", None, None)
     base = sacar_subs(ruta, elegido, duracion, seguir)
     if not base:
         return None
-    return _traducir_subs(base, ruta, idioma, subs, duracion, idiomas_, avisar, seguir)
+    return _traducir_subs(base, ruta, idioma, subs, duracion, idiomas_, avisar, seguir, dos)
 
 
 def poner_en_hora(ruta, srt, a, t, avisar, seguir):
@@ -752,11 +763,11 @@ def poner_en_hora(ruta, srt, a, t, avisar, seguir):
     print(f"Cuadrados: ritmo {c.ritmo:.4f}, acierto {c.acierto:.2f}, tramos {[(i, round(d, 2)) for i, d in c.tramos]}", flush=True)
     t["cuadre"] = cuadrar.contar(c)
     base = subs if t["cuadre"] == "ya iban en hora" else [s for s in c.subs if s.fin > .1]
-    return _traducir_subs(base, ruta, t["suelto"]["idioma"] or t["habla"], [], a["duracion"], t["idiomas"], avisar, seguir)
+    return _traducir_subs(base, ruta, t["suelto"]["idioma"] or t["habla"], [], a["duracion"], t["idiomas"], avisar, seguir, t.get("dos"))
 
 
-def _traducir_subs(base, ruta, idioma, subs, duracion, idiomas_, avisar, seguir):
-    pedidos = list(dict.fromkeys(idioma if i == "original" else i for i in idiomas_))
+def _traducir_subs(base, ruta, idioma, subs, duracion, idiomas_, avisar, seguir, dos=False):
+    pedidos = que_salen(idiomas_, idioma, dos)
     listas = {idioma: base}
     for i in pedidos:   # si ya viene hecho en ese idioma, mejor que traducirlo
         n = None if i in listas else elegir_sub([s for s in subs if s["idioma"] == i], i)
@@ -768,20 +779,20 @@ def _traducir_subs(base, ruta, idioma, subs, duracion, idiomas_, avisar, seguir)
         if not frases:
             return None
         hechas, malas = traducir(frases, idioma, faltan, avisar, seguir)
-        listas.update({i: subtitulos.montar(f) for i, f in hechas.items()})
+        listas.update(subtitulos.montar_juntos({idioma: frases, **hechas}) if dos else {i: subtitulos.montar(f) for i, f in hechas.items()})
         dudosas = dudas(frases, malas, hechas[faltan[0]])
     return idioma, listas, dudosas
 
 
 def subtitular(ruta, a, t, carpeta, avisar, seguir):
     """Todo el recorrido. Devuelve (idioma de partida, si sale de los subtítulos que traía, archivos, dudas). t["idiomas"] lleva códigos y «original»."""
-    idiomas_, dentro = t["idiomas"], t["dentro"] and a["video"]
+    idiomas_, dentro, dos = t["idiomas"], t["dentro"] and a["video"], t.get("dos", False)
     ruta = Path(ruta)
     if not ruta.is_file():
         raise ErrorUsuario("El archivo ya no está donde estaba.")
     suelto = modelos.DATOS / "temporal" / f"{t['id']}.srt" if t.get("suelto") else None
     trae = poner_en_hora(ruta, suelto, a, t, avisar, seguir) if suelto else t["sub"] is not None and de_los_que_trae(ruta, t["sub"], a["subs"][t["sub"]]["idioma"] or t["habla"], a["subs"], a["duracion"],
-                                                    idiomas_, avisar, seguir)
+                                                    idiomas_, avisar, seguir, t.get("dos"))
     if trae:
         hablado, listas, dudosas = trae
     else:
@@ -790,9 +801,9 @@ def subtitular(ruta, a, t, carpeta, avisar, seguir):
         gc.collect()   # el oído, fuera de la memoria antes de traer al traductor
         faltan = [i for i in dict.fromkeys(idiomas_) if i not in ("original", hablado)]
         hechas, malas = traducir(frases, hablado, faltan, avisar, seguir) if faltan else ({}, [])
-        listas = {i: subtitulos.montar(f) for i, f in {hablado: frases, **hechas}.items()}
+        listas = subtitulos.montar_juntos({hablado: frases, **hechas}) if dos and hechas else {i: subtitulos.montar(f) for i, f in {hablado: frases, **hechas}.items()}
         dudosas = dudas(frases, malas, hechas[faltan[0]] if faltan else frases)
-    pedidos = list(dict.fromkeys(hablado if i == "original" else i for i in idiomas_))
+    pedidos = que_salen(idiomas_, hablado, dos)
     avisar("guardando", None, None)
     hechos = []
     try:
@@ -801,7 +812,10 @@ def subtitular(ruta, a, t, carpeta, avisar, seguir):
             r = hueco(carpeta, ruta.stem + " (cuadrado)" * bool(suelto and (Path(carpeta) / f"{ruta.stem}.{i}.srt").exists()), f".{i}.srt")
             hechos.append((i, r))
             # con BOM: si no, algunas teles y reproductores viejos destrozan los acentos
-            r.write_text(subtitulos.a_srt(listas[i]), encoding="utf-8-sig", newline="\r\n")
+            r.write_text(subtitulos.a_srt(componer(listas, hablado, i, dos)), encoding="utf-8-sig", newline="\r\n")
+        if dudosas and (dentro or dos):   # para corregirlas: cada idioma por su lado, y sin tener que sacarlos del vídeo
+            for i in {*pedidos, *([hablado] if dos else [])}:
+                escribir_srt(modelos.DATOS / "temporal" / f"{t['id']}.{i}.srt", listas[i])
         if not dentro:
             return hablado, bool(trae), [str(r) for _, r in hechos], dudosas
         peli = hueco(carpeta, f"{ruta.stem} (subtitulada)", ".mkv")
@@ -810,9 +824,7 @@ def subtitular(ruta, a, t, carpeta, avisar, seguir):
         except BaseException:
             peli.unlink(missing_ok=True)
             raise
-        for i, r in hechos:
-            if dudosas:   # para corregirlas sin tener que volver a sacarlos del vídeo
-                shutil.copyfile(r, modelos.DATOS / "temporal" / f"{t['id']}.{i}.srt")
+        for _, r in hechos:
             r.unlink()
         return hablado, bool(trae), [str(peli)], dudosas
     except BaseException:

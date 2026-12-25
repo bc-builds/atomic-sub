@@ -116,9 +116,16 @@ function pintarFicha() {
   const lh = crear('legend');
   fh.append(lh, habla);
 
+  const casillaDe = (nombre, texto, puesta) => {
+    const l = crear('label', 'marca'), m = crear('input');
+    Object.assign(m, { type: 'checkbox', name: nombre, defaultChecked: puesta });
+    l.append(m, crear('span', '', texto));
+    return l;
+  };
   const idi = recien ? ['original'] : dicho.has('calidad') ? dicho.getAll('idiomas') : recuerdo('idiomas', ['es']), cal = antes('calidad') ?? recuerdo('calidad', 'buena');
+  const dos = casillaDe('dos', 'Los dos a la vez, con el original encima', dicho.has('calidad') ? dicho.has('dos') : recuerdo('dos', false));
   form.append(fh, grupo('Subtítulos en', ...sistema.aTraducir.map(i => opcion('checkbox', 'idiomas', i.id, i.nombre, idi.includes(i.id))),
-    opcion('checkbox', 'idiomas', 'original', 'El que hablen', idi.includes('original'))));
+    opcion('checkbox', 'idiomas', 'original', 'El que hablen', idi.includes('original'))), dos);
   const sabidos = [...new Set(tanda.flatMap(a => a.nombres))], casilla = crear('input');
   const escritos = antes('nombres')?.split(',').map(x => x.trim()).filter(Boolean) ?? [];   // al soltar más, se suman los que ya se sabían de esas
   Object.assign(casilla, { type: 'text', name: 'nombres', maxLength: 2000, autocomplete: 'off', spellcheck: false, ariaLabel: 'Nombres que salen, separados por comas',
@@ -127,12 +134,6 @@ function pintarFicha() {
   fn.append(crear('legend', '', 'Nombres que salen (si quieres)'), casilla, crear('p', 'nota', 'Personajes y sitios, con comas. Así los oigo mejor. Los que corrijas en «Dudas» me los apunto.'));
   form.append(fn);
   const gc = grupo('Calidad', ...sistema.calidades.map(c => opcion('radio', 'calidad', c.id, NOMBRES[c.id], c.id === cal))), nota = crear('p', 'nota');
-  const casillaDe = (nombre, texto, puesta) => {
-    const l = crear('label', 'marca'), m = crear('input');
-    Object.assign(m, { type: 'checkbox', name: nombre, defaultChecked: puesta });
-    l.append(m, crear('span', '', texto));
-    return l;
-  };
   const comoLimpia = antes('limpia') ?? 'auto', limpia = grupo('Si la música o el ruido tapan las voces', ...[['auto', 'Lo decido yo'], ['si', 'Separar siempre'], ['no', 'No separar']].map(([v, n]) => opcion('radio', 'limpia', v, n, v === comoLimpia))), nota3 = crear('p', 'nota');
   limpia.append(nota3);
   gc.append(nota);
@@ -167,6 +168,7 @@ function pintarFicha() {
       auto: 'Los ratos que no oiga claros los repito sin la música. Si se oye todo bien, no tarda más.',
       si: `La escucho entera dos veces, la segunda sin la música: ${sistema.grafica ? 'separarla va con el procesador y puede tardar media película' : 'tarda casi el triple'}.`,
       no: 'La escucho una sola vez: más rápido, pero con música encima me equivoco más.' }[d.get('limpia')];
+    dos.hidden = !ids.some(i => i !== 'original');
     dale.disabled = !ids.length || (pista && !pista.idioma && !habla.value);
   };
   form.onchange = cambia;
@@ -174,7 +176,7 @@ function pintarFicha() {
     ev.preventDefault();
     const d = new FormData(form), idiomas = d.getAll('idiomas'), calidad = d.get('calidad'), van = tanda;
     if (d.get('fuente') !== 'suelto') recordar('idiomas', idiomas);   // lo de cuadrar es cosa de una vez
-    recordar('calidad', calidad); recordar('dentro', d.has('dentro'));
+    recordar('calidad', calidad); recordar('dentro', d.has('dentro')); recordar('dos', d.has('dos'));
     vaciar();
     avisar();
     // en una tanda de varias series, a cada una lo que se escribió, menos lo que ya se sabía que era de otra
@@ -186,7 +188,7 @@ function pintarFicha() {
       // en una tanda, «el que hablen» obliga a escuchar las que solo traigan otro idioma
       const suelto = f === 'suelto' ? a.suelto?.id : undefined;
       const sub = !f || f === 'oir' || suelto || (uno && f === 'suelto') ? null : uno ? +f.slice(1) : idiomas.includes('original') && suya !== a.pistas[pista].idioma ? null : a.sub;
-      await fallar(api('/api/trabajos', 'POST', { archivo: a.id, pista, sub, suelto, habla: d.get('habla'), idiomas, calidad, dentro: d.has('dentro'), limpia: d.get('limpia'), nombres: sinOir ? undefined : nombresDe(a) }));
+      await fallar(api('/api/trabajos', 'POST', { archivo: a.id, pista, sub, suelto, habla: d.get('habla'), idiomas, calidad, dentro: d.has('dentro'), dos: d.has('dos'), limpia: d.get('limpia'), nombres: sinOir ? undefined : nombresDe(a) }));
     }
     await mirar();
     $('trabajos').lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });

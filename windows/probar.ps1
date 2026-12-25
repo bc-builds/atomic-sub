@@ -198,6 +198,13 @@ try {
   if ($c.cuadre -notmatch 'iban (19|20),\d s atrasados' -or $hora -notmatch '00:00:0[23],\d+ -->') { throw "No lo cuadra: $($c.error)" }
   Invoke-RestMethod "$url/api/trabajos/$($c.id)" -Method Delete -Headers @{ 'X-Atomic' = 'sub' } | Out-Null
 
+  # --- los dos idiomas a la vez
+  Api trabajos @{ archivo = $t.archivo; pista = 0; sub = 0; idiomas = @('es'); calidad = 'rapida'; dos = $true } | Out-Null
+  Esperar 'dos idiomas a la vez' 120 { (Ultimo).estado -notin 'cola', 'marcha' }
+  $c = Ultimo; $doble = Get-Content "$env:USERPROFILE\Downloads\Atomic Sub\trae (2).es.srt" -Raw -Encoding utf8; Write-Host $doble
+  if ($doble -notmatch '(?s)<i>I never thought.*</i>.*casa') { throw "No van los dos juntos: $($c.error)" }
+  Invoke-RestMethod "$url/api/trabajos/$($c.id)" -Method Delete -Headers @{ 'X-Atomic' = 'sub' } | Out-Null
+
   # --- oir un trozo y corregirlo
   $w = Invoke-WebRequest "$url/api/trabajos/$($t.id)/oir?ini=1&fin=3"
   if ($w.RawContentLength -lt 50000) { throw 'No se oye el trozo' }

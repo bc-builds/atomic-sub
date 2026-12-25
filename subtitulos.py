@@ -148,13 +148,13 @@ def _gusto(antes):
     return -.5 if re.search(r"(?:^|\s)[^\W\d]{1,3}$", antes) and not ANCHO.search(antes[-1:]) else 0
 
 
-def _mejor_corte(ps):
-    """Dónde partir una lista de palabras: cerca del medio, y mejor tras una coma o en una pausa."""
+def _mejor_corte(ps, medio=.5):
+    """Dónde partir una lista de palabras: cerca del medio (o de donde se diga), y mejor tras una coma o en una pausa."""
     largos = [len(p.texto) for p in ps]
     total, llevo, mejor, nota = sum(largos), 0, 1, -math.inf
     for i in range(1, len(ps)):
         llevo += largos[i - 1]
-        n = -abs(llevo / total - .5) * 4 + _gusto(ps[i - 1].texto) + min(ps[i].ini - ps[i - 1].fin, 1)
+        n = -abs(llevo / total - medio) * 4 + _gusto(ps[i - 1].texto) + min(ps[i].ini - ps[i - 1].fin, 1)
         if n > nota:
             mejor, nota = i, n
     return mejor
@@ -247,6 +247,72 @@ def montar(lista_frases):
         tope = juntos[i + 1].ini - HUECO if i + 1 < len(juntos) else math.inf
         s.fin = max(min(max(s.fin, quiere), tope), s.ini + .2)
     return juntos
+
+
+def montar_juntos(listas):
+    """{idioma: frases} a {idioma: subtítulos}, todos con los mismos cortes y tiempos, para verlos a la vez. El primero es el original: manda él."""
+    idiomas, subs = list(listas), []
+
+    def partir(van):
+        textos, uno = [unir(ps) for ps in van], van[0]
+        ini, fin = uno[0].ini, uno[-1].fin
+        obliga = fin - ini > MAX_SEG or any(len(t) > 2 * linea_max(t) for t in textos)
+        if min(map(len, van)) > 1 and (obliga or any(len(t) > linea_max(t) for t in textos)):
+            c = _mejor_corte(uno)
+            parte = sum(len(p.texto) for p in uno[:c]) / sum(len(p.texto) for p in uno)
+            cortes = [c, *(_mejor_corte(ps, parte) for ps in van[1:])]
+            # en una línea se lee mejor, pero solo si los dos tienen ahí una pausa: si no, a cada uno le tocaría un trozo de otra cosa
+            if obliga or (min(uno[c - 1].fin - ini, fin - uno[c].ini) > 1.2 and all(COMA.search(ps[k - 1].texto) or FIN.search(ps[k - 1].texto) for ps, k in zip(van, cortes))):
+                partir([ps[:k] for ps, k in zip(van, cortes)])
+                partir([ps[k:] for ps, k in zip(van, cortes)])
+                return
+        subs.append([ini, fin, textos])
+
+    for van in zip(*listas.values()):
+        partir(van)
+    subs.sort(key=lambda s: s[0])
+    juntos = []
+    for s in subs:
+        a = juntos[-1] if juntos else None
+        if a and s[0] - a[1] < .4 and s[1] - a[0] <= MAX_SEG and min(a[1] - a[0], s[1] - s[0]) < 1.2 \
+                and all(len(x) + len(y) < linea_max(x + y) * 1.5 for x, y in zip(a[2], s[2])):
+            a[2] = [x + ("" if ANCHO.match(y) else " ") + y for x, y in zip(a[2], s[2])]
+            a[1] = max(a[1], s[1])
+        else:
+            juntos.append(s)
+    for i, s in enumerate(juntos):   # hay el doble que leer
+        quiere = s[0] + min(max(MIN_SEG, sum(len(t) / LECTURA * LINEA / linea_max(t) for t in s[2][:2])), MAX_SEG)
+        s[1] = max(min(max(s[1], quiere), juntos[i + 1][0] - HUECO if i + 1 < len(juntos) else math.inf), s[0] + .2)
+    return {idioma: [Sub(s[0], s[1], s[2][k]) for s in juntos] for k, idioma in enumerate(idiomas)}
+
+
+def dos_a_la_vez(originales, traducidos):
+    """Un solo subtítulo con los dos: el original arriba, en cursiva, y la traducción debajo. Aunque no estén cortados igual."""
+    suyos, sueltos = [[] for _ in traducidos], []
+    desde = 0
+    for o in originales:
+        t = "\n".join(filter(None, (x.strip() for x in ETIQUETAS.sub("", o.texto).split("\n"))))
+        while desde < len(traducidos) and traducidos[desde].fin < o.ini - MAX_SEG:
+            desde += 1
+        cerca = range(desde, len(traducidos))
+        mejor, cuanto = None, .05
+        for i in cerca:
+            if traducidos[i].ini > o.fin:
+                break
+            junto = min(o.fin, traducidos[i].fin) - max(o.ini, traducidos[i].ini)
+            if junto > cuanto:
+                mejor, cuanto = i, junto
+        if mejor is not None:
+            suyos[mejor].append(t)
+        elif re.search(r"\w", RUIDOS.sub("", t)):
+            sueltos.append(Sub(o.ini, o.fin, _cursiva(t)))
+    salen = [Sub(s.ini, s.fin, (_cursiva(plano([Sub(0, 0, x) for x in ts]) if len(ts) > 1 else ts[0]) + "\n" if ts else "") + en_lineas(s.texto)) for s, ts in zip(traducidos, suyos)]
+    return sorted(salen + sueltos, key=lambda s: s.ini)
+
+
+def _cursiva(texto):
+    texto = en_lineas(texto)
+    return texto if ANCHO.search(texto) else f"<i>{texto}</i>"   # inclinadas, las letras japonesas no hay quien las lea
 
 
 def en_lineas(texto):
