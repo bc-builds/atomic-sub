@@ -88,3 +88,4 @@ option::checkmark { display: none; }
 #dudas small + textarea { margin-bottom: 8px; }
 #dudas .dice span { padding: 3px 10px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 #dudas > .grupo > * { flex: 1; }
+.ficha .tengo:not([hidden]) { display: block; margin-bottom: 20px; }

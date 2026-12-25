@@ -44,6 +44,7 @@ app = Flask(__name__, static_folder="static", static_url_path="/static")
 pool = ThreadPoolExecutor(max_workers=1)   # de uno en uno: cada uno ya usa toda la máquina
 archivos: dict[str, dict] = {}             # lo que has soltado. La página solo maneja su id, nunca la ruta
 trabajos: dict[str, dict] = {}
+sueltos: dict[str, dict] = {}              # los subtítulos que has soltado, a la espera de su película
 cerrojo = threading.RLock()
 corrigiendo = threading.Lock()
 ventana = None
@@ -61,6 +62,12 @@ def registrar(ruta, subido=False):
     ruta = os.path.abspath(ruta)
     if os.path.isdir(ruta):
         raise ErrorUsuario("Es una carpeta: suelta los vídeos de dentro.")
+    if os.path.splitext(ruta)[1].lower() in motor.SUELTOS:
+        subs, idioma = motor.leer_suelto(ruta)
+        s = {"id": uuid.uuid4().hex, "nombre": os.path.basename(ruta), "idioma": idioma}
+        motor.escribir_srt(TEMPORAL / f"{s['id']}.srt", subs)   # copia: que se pueda mover o borrar el suyo
+        sueltos[s["id"]] = s
+        return {**s, "suelto": True}
     a = {"id": uuid.uuid4().hex, "ruta": ruta, "nombre": os.path.basename(ruta), "subido": subido,
          "bytes": os.path.getsize(ruta), **motor.mirar(ruta)}
     if a["video"]:
@@ -105,7 +112,7 @@ def donde_guardar(a):
 
 # ---------- trabajos ----------
 
-GUARDA = ("id", "archivo", "pista", "sub", "habla", "idiomas", "calidad", "dentro", "estado", "error", "hablado", "traia", "hechos", "segundos", "caidas", "dudas", "nombres", "limpia")
+GUARDA = ("id", "archivo", "pista", "sub", "habla", "idiomas", "calidad", "dentro", "estado", "error", "hablado", "traia", "hechos", "segundos", "caidas", "dudas", "nombres", "limpia", "suelto", "cuadre")
 
 
 def hay_activos():
@@ -129,7 +136,7 @@ def recuperar():
     """Vuelve a poner la lista de la última vez. Lo que quedó a medias sigue solo."""
     try:
         for d in json.loads(COLA.read_text(encoding="utf-8")):
-            t = {"dudas": [], "nombres": [], **{k: d[k] for k in GUARDA if k in d}, "fase": None, "porcentaje": None, "restante": None, "texto": None, "cancelar": False, "turno": ""}
+            t = {"dudas": [], "nombres": [], "suelto": None, "cuadre": None, **{k: d[k] for k in GUARDA if k in d}, "fase": None, "porcentaje": None, "restante": None, "texto": None, "cancelar": False, "turno": ""}
             if not isinstance(t.get("limpia"), str):   # de cuando era una casilla
                 t["limpia"] = "si" if t.get("limpia") else "auto"
             archivos[d["a"]["id"]] = d["a"]
@@ -151,6 +158,7 @@ def limpiar_temporal():
     """Deja solo las fotos de la lista y las copias de lo que está pendiente."""
     queda = {f"{t['archivo']}.jpg" for t in trabajos.values()}
     queda |= {Path(archivos[t["archivo"]]["ruta"]).parent.name for t in trabajos.values() if t["estado"] in ACTIVOS and archivos[t["archivo"]]["subido"]}
+    queda |= {f"{t['id']}.srt" for t in trabajos.values() if t["suelto"]}
     con_dudas = {t["id"] for t in trabajos.values() if t["dudas"]}
     TEMPORAL.mkdir(parents=True, exist_ok=True)
     for f in TEMPORAL.iterdir():
@@ -211,7 +219,7 @@ def explicar(e):
 
 def publico(t):
     a = archivos[t["archivo"]]
-    return {**{k: t[k] for k in ("id", "archivo", "estado", "fase", "porcentaje", "restante", "texto", "error", "segundos", "traia", "dudas")},
+    return {**{k: t[k] for k in ("id", "archivo", "estado", "fase", "porcentaje", "restante", "texto", "error", "segundos", "traia", "dudas", "cuadre")},
             "nombre": a["nombre"], "foto": a.get("foto"), "hablado": t["hablado"] and nombre(t["hablado"]),
             "hechos": [os.path.basename(h) for h in t["hechos"]],
             "carpeta": t["hechos"] and Path(t["hechos"][0]).parent.name}
@@ -389,10 +397,17 @@ def crear():
         raise ErrorUsuario("Petición incorrecta.")
     if not idiomas_:
         raise ErrorUsuario("Elige al menos un idioma para los subtítulos.")
-    if sub is not None and not (a["subs"][sub]["idioma"] or habla):
+    suelto = sueltos.get(d["suelto"]) if isinstance(d.get("suelto"), str) else None
+    if d.get("suelto") and not suelto:
+        raise ErrorUsuario("Ese archivo de subtítulos ya no está. Suéltalo otra vez.")
+    if suelto and not (suelto["idioma"] or habla):
+        raise ErrorUsuario("Dime en qué idioma están esos subtítulos.")
+    if not suelto and sub is not None and not (a["subs"][sub]["idioma"] or habla):
         raise ErrorUsuario("Dime en qué idioma están los subtítulos que trae.")
     t = {"id": uuid.uuid4().hex, "archivo": a["id"], "pista": pista, "sub": sub, "habla": habla, "idiomas": idiomas_, "calidad": d["calidad"], "limpia": d["limpia"] if d.get("limpia") in ("si", "no") else "auto",
-         "dentro": bool(d.get("dentro"))}
+         "dentro": bool(d.get("dentro")), "suelto": suelto}
+    if suelto:
+        shutil.copyfile(TEMPORAL / f"{suelto['id']}.srt", TEMPORAL / f"{t['id']}.srt")
     t["caidas"] = 0
     if isinstance(d.get("nombres"), str):   # lo que hay en la casilla manda: también para quitar los que sobren
         aprender.poner_nombres(a["nombre"], re.split(r"[,;\n]", d["nombres"][:2000]))
@@ -405,7 +420,7 @@ def crear():
 
 
 def encolar(t):
-    t.update(estado="cola", fase=None, porcentaje=None, restante=None, texto=None, error=None, hablado=None, traia=False, dudas=[], hechos=[], segundos=None,
+    t.update(estado="cola", fase=None, porcentaje=None, restante=None, texto=None, error=None, hablado=None, traia=False, cuadre=None, dudas=[], hechos=[], segundos=None,
              cancelar=False, creado=time.monotonic(), turno=uuid.uuid4().hex)
     pool.submit(hacer, t, t["turno"])
 
@@ -621,10 +636,12 @@ def lanzar(ruta):
 class Puente:
     """Lo que la página puede pedirle a la ventana."""
 
-    def elegir(self):
+    def elegir(self, subs=False):
         import webview
-        tipos = ("Vídeo y audio (*.mkv;*.mp4;*.avi;*.mov;*.m4v;*.webm;*.wmv;*.flv;*.mpg;*.mpeg;*.ts;*.m2ts;*.ogv;*.3gp;*.mp3;*.m4a;*.wav;*.flac;*.ogg;*.opus;*.aac)",
+        tipos = ("Vídeo, audio y subtítulos (*.mkv;*.mp4;*.avi;*.mov;*.m4v;*.webm;*.wmv;*.flv;*.mpg;*.mpeg;*.ts;*.m2ts;*.ogv;*.3gp;*.mp3;*.m4a;*.wav;*.flac;*.ogg;*.opus;*.aac;*.srt;*.ass;*.ssa;*.vtt)",
                  "Todos los archivos (*.*)")
+        if subs:
+            tipos = ("Subtítulos (*.srt;*.ass;*.ssa;*.vtt)",)
         return registrar_varios(ventana.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True, file_types=tipos) or [])
 
 

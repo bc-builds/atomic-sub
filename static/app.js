@@ -2,7 +2,7 @@ const $ = id => document.getElementById(id);
 const crear = (etiqueta, clase = '', texto = '') => { const e = document.createElement(etiqueta); e.className = clase; e.textContent = texto; return e; };
 const boton = (texto, alPulsar) => { const b = crear('button', 'accion', texto); b.type = 'button'; b.onclick = alPulsar; return b; };
 const NOMBRES = { rapida: 'Rápida', buena: 'Buena', maxima: 'La mejor' };
-let sistema, tanda = [];
+let sistema, tanda = [], sinPeli = [];
 
 async function api(ruta, metodo = 'GET', cuerpo) {
   let res;
@@ -48,10 +48,24 @@ function describirSub(s) {
   return [s.idioma ? nombreDe(s.idioma) : `pista ${s.n + 1}`, s.titulo && s.titulo !== nombreDe(s.idioma) && s.titulo, s.sordos && 'para sordos'].filter(Boolean).join(' / ');
 }
 
+const capitulo = n => n.match(/s?(\d{1,2})[xe](\d{1,3})/i)?.slice(1).map(Number).join('x');
+const sinCola = n => n.toLowerCase().replace(/\.[^.]*$/, '');
+function deQuien(s) {   // con varias a la vez: por el nombre o por el capítulo
+  const van = tanda.filter(a => sinCola(s.nombre).startsWith(sinCola(a.nombre)));
+  const cap = capitulo(s.nombre), por = van.length ? van : tanda.filter(a => cap && capitulo(a.nombre) === cap);
+  return por.length === 1 ? por[0] : null;
+}
+
 function recibir(lista) {
   const mal = lista.filter(x => x.error).map(x => x.error);
+  const pelis = lista.filter(x => !x.error && !x.suelto);
+  tanda.push(...pelis);
+  sinPeli.push(...lista.filter(x => x.suelto));
+  if (tanda.length) for (const s of sinPeli.splice(0)) {
+    const suya = deQuien(s) ?? (tanda.length === 1 ? tanda[0] : null);
+    if (suya) { if (suya.nuevo) mal.push(`Solo cuadro uno por película: me quedo con «${s.nombre}».`); suya.suelto = s; suya.nuevo = true; } else mal.push(`${s.nombre}: no sé de qué película es. Suéltalo con ella sola.`);
+  } else if (sinPeli.length) mal.push(`Ahora suelta también la película de «${sinPeli.at(-1).nombre}».`);
   avisar(...mal);
-  tanda.push(...lista.filter(x => !x.error));
   if (tanda.length) pintarFicha();
 }
 
@@ -63,14 +77,22 @@ function pintarFicha() {
   form.append(crear('h2', '', uno ? uno.nombre : `${tanda.length} archivos`),
     crear('p', 'datos', [dura(total), peso(tanda.reduce((s, a) => s + a.bytes, 0)), imagen && 'los subtítulos que trae son imagen: no puedo leerlos'].filter(Boolean).join(' / ')));
 
+  const tengo = boton('Tengo un .srt desfasado', () => window.pywebview?.api?.elegir ? void fallar(window.pywebview.api.elegir(true).then(recibir)) : $('archivos').click());
+  tengo.classList.add('tengo');
+  tengo.hidden = !uno || Boolean(uno.suelto);
+  form.append(tengo);
+
   // los que ya trae: sacarlos de ahí es mucho más rápido que escuchar
-  const legibles = uno ? uno.subs.filter(s => s.texto && !s.parcial) : tanda.filter(a => a.sub !== null);
-  if (legibles.length) {
-    const oir = antes('fuente') === 'oir', dicha = uno && legibles.some(s => 's' + s.n === antes('fuente')) ? antes('fuente') : null;
-    const puesta = oir ? 'oir' : dicha ?? (uno ? uno.sub === null ? 'oir' : 's' + uno.sub : 'subs');
+  const legibles = uno ? uno.subs.filter(s => s.texto && !s.parcial) : tanda.filter(a => a.sub !== null), conSrt = tanda.filter(a => a.suelto);
+  const recien = tanda.some(a => a.nuevo);
+  for (const a of tanda) a.nuevo = false;
+  if (legibles.length || conSrt.length) {
+    const cuadrar = conSrt.length && (recien || antes('fuente') === 'suelto'), oir = antes('fuente') === 'oir', dicha = uno && legibles.some(s => 's' + s.n === antes('fuente')) ? antes('fuente') : null;
+    const puesta = cuadrar ? 'suelto' : !legibles.length || oir ? 'oir' : dicha ?? (uno ? uno.sub === null ? 'oir' : 's' + uno.sub : 'subs');
     const hay = uno ? legibles.map(s => ['s' + s.n, 'De los que trae: ' + describirSub(s)])
-      : [['subs', legibles.length < tanda.length ? `De los que trae (${legibles.length} de ${tanda.length})` : 'De los que trae cada una']];
+      : !legibles.length ? [] : [['subs', legibles.length < tanda.length ? `De los que trae (${legibles.length} de ${tanda.length})` : 'De los que trae cada una']];
     hay.push(['oir', uno || legibles.length === tanda.length ? 'Escuchando' : 'Escuchando todas']);
+    if (conSrt.length) hay.unshift(['suelto', uno ? `Cuadrar «${uno.suelto.nombre}»` : `Cuadrar tus .srt (${conSrt.length} de ${tanda.length})`]);
     const lista = crear('select');   // hay películas con treinta idiomas
     lista.name = 'fuente';
     lista.ariaLabel = 'De dónde los saco';
@@ -94,7 +116,7 @@ function pintarFicha() {
   const lh = crear('legend');
   fh.append(lh, habla);
 
-  const idi = dicho.has('calidad') ? dicho.getAll('idiomas') : recuerdo('idiomas', ['es']), cal = antes('calidad') ?? recuerdo('calidad', 'buena');
+  const idi = recien ? ['original'] : dicho.has('calidad') ? dicho.getAll('idiomas') : recuerdo('idiomas', ['es']), cal = antes('calidad') ?? recuerdo('calidad', 'buena');
   form.append(fh, grupo('Subtítulos en', ...sistema.aTraducir.map(i => opcion('checkbox', 'idiomas', i.id, i.nombre, idi.includes(i.id))),
     opcion('checkbox', 'idiomas', 'original', 'El que hablen', idi.includes('original'))));
   const sabidos = [...new Set(tanda.flatMap(a => a.nombres))], casilla = crear('input');
@@ -123,17 +145,20 @@ function pintarFicha() {
   const cambia = () => {
     const d = new FormData(form), c = sistema.calidades.find(x => x.id === d.get('calidad')), ids = d.getAll('idiomas');
     let baja = (c.bajado ? 0 : c.bytes) + (d.get('limpia') === 'si' && !sistema.voz.bajado ? sistema.voz.bytes : 0) + (sistema.faltaGrafica ? 1.2e9 : 0) + (sistema.traductor.bajado || !ids.some(i => i !== 'original') ? 0 : sistema.traductor.bytes);
-    const deSubs = d.get('fuente')?.startsWith('s'), pista = deSubs && uno ? uno.subs[+d.get('fuente').slice(1)] : null;
-    const sinOir = deSubs && (uno || legibles.length === tanda.length);
+    const cuadra = d.get('fuente') === 'suelto', deSubs = d.get('fuente')?.startsWith('s');
+    const pista = cuadra ? conSrt.find(a => !a.suelto.idioma)?.suelto ?? conSrt[0].suelto : deSubs && uno ? uno.subs[+d.get('fuente').slice(1)] : null;
+    const sinOir = deSubs && (uno || (cuadra ? conSrt : legibles).length === tanda.length);
     if (audio) audio.hidden = sinOir;
     gc.hidden = fn.hidden = limpia.hidden = sinOir;
     fh.hidden = sinOir && !(pista && !pista.idioma);
-    lh.textContent = pista ? 'En qué idioma están' : 'En qué idioma hablan';
-    habla.options[0].text = pista ? 'Elígelo' : 'Lo adivino yo';
-    original.textContent = pista ? 'Tal cual' : 'El que hablen';
+    const leer = pista && (uno || sinOir || !pista.idioma);   // si alguna se escucha, el idioma que se pide es el que hablan
+    lh.textContent = leer ? 'En qué idioma están' : 'En qué idioma hablan';
+    habla.options[0].text = leer ? 'Elígelo' : 'Lo adivino yo';
+    original.textContent = leer ? 'Tal cual' : 'El que hablen';
     baja -= sinOir ? (c.bajado ? 0 : c.bytes) + (d.get('limpia') === 'si' && !sistema.voz.bajado ? sistema.voz.bytes : 0) : 0;
     nota2.hidden = !sinOir;
-    nota2.textContent = ['No hace falta escucharla: va mucho más rápido.', baja && ids.some(i => i !== 'original') && `La primera vez baja ${peso(baja)}.`].filter(Boolean).join(' ');
+    dale.textContent = `${cuadra && sinOir ? 'Cuadrar' : 'Subtitular'}${uno ? '' : ` los ${tanda.length}`} →`;
+    nota2.textContent = [cuadra ? 'Miro cuándo hablan y los pongo en su sitio. Tarda un momento y da igual el idioma.' : 'No hace falta escucharla: va mucho más rápido.', baja && ids.some(i => i !== 'original') && `La primera vez baja ${peso(baja)}.`].filter(Boolean).join(' ');
     nota.textContent = [
       { rapida: 'Para salir del paso: con acentos cerrados o mucho ruido se equivoca más.', buena: 'Casi tan fina como la mejor y mucho más rápida.', maxima: 'La que mejor oye, y la más lenta.' }[c.id],
       sistema.grafica ? 'Va con tu gráfica.' : 'Sin gráfica NVIDIA va con el procesador: tarda bastante más.',
@@ -148,7 +173,8 @@ function pintarFicha() {
   form.onsubmit = async ev => {
     ev.preventDefault();
     const d = new FormData(form), idiomas = d.getAll('idiomas'), calidad = d.get('calidad'), van = tanda;
-    recordar('idiomas', idiomas); recordar('calidad', calidad); recordar('dentro', d.has('dentro'));
+    if (d.get('fuente') !== 'suelto') recordar('idiomas', idiomas);   // lo de cuadrar es cosa de una vez
+    recordar('calidad', calidad); recordar('dentro', d.has('dentro'));
     vaciar();
     avisar();
     // en una tanda de varias series, a cada una lo que se escribió, menos lo que ya se sabía que era de otra
@@ -158,8 +184,9 @@ function pintarFicha() {
       const pista = uno ? Number(d.get('pista') ?? a.elegida) : a.pistas.find(p => d.get('pista') && p.idioma === d.get('pista'))?.n ?? a.elegida;
       const f = d.get('fuente'), suya = a.subs[a.sub]?.idioma;
       // en una tanda, «el que hablen» obliga a escuchar las que solo traigan otro idioma
-      const sub = !f || f === 'oir' ? null : uno ? +f.slice(1) : idiomas.includes('original') && suya !== a.pistas[pista].idioma ? null : a.sub;
-      await fallar(api('/api/trabajos', 'POST', { archivo: a.id, pista, sub, habla: d.get('habla'), idiomas, calidad, dentro: d.has('dentro'), limpia: d.get('limpia'), nombres: sinOir ? undefined : nombresDe(a) }));
+      const suelto = f === 'suelto' ? a.suelto?.id : undefined;
+      const sub = !f || f === 'oir' || suelto || (uno && f === 'suelto') ? null : uno ? +f.slice(1) : idiomas.includes('original') && suya !== a.pistas[pista].idioma ? null : a.sub;
+      await fallar(api('/api/trabajos', 'POST', { archivo: a.id, pista, sub, suelto, habla: d.get('habla'), idiomas, calidad, dentro: d.has('dentro'), limpia: d.get('limpia'), nombres: sinOir ? undefined : nombresDe(a) }));
     }
     await mirar();
     $('trabajos').lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -200,8 +227,8 @@ function frase(t) {
   if (t.estado === 'cola') return 'En cola';
   if (t.estado === 'cancelado') return 'Cancelado';
   if (t.estado === 'error') return t.error;
-  if (t.estado === 'listo') return `Listo en ${dura(t.segundos)} / ${t.traia ? 'de los que traía en' : 'hablan en'} ${t.hablado.toLowerCase()} / ${t.hechos.map(h => h.endsWith('.mkv') ? 'copia .mkv' : h.split('.').slice(-2).join('.')).join(', ')} en «${t.carpeta}»`;
-  const que = { preparando: 'Preparando el sonido…', sacando: 'Sacando los subtítulos que trae…', grafica: 'Bajando lo de tu gráfica NVIDIA, solo esta vez', bajando: 'Bajando el modelo, solo esta vez', escuchando: 'Escuchando', limpiando: 'Oyéndola otra vez, sin la música', repasando: 'Repasando lo dudoso', nombres: 'Buscando los nombres', traduciendo: 'Traduciendo', guardando: 'Guardando…' }[t.fase] ?? 'Preparando…';
+  if (t.estado === 'listo') return `Listo en ${dura(t.segundos)} / ${t.cuadre ? t.cuadre + ' /' : t.traia ? 'de los que traía en' : 'hablan en'} ${t.cuadre ? '' : t.hablado.toLowerCase() + ' / '}${t.hechos.map(h => h.endsWith('.mkv') ? 'copia .mkv' : t.cuadre ? h : h.split('.').slice(-2).join('.')).join(', ')} en «${t.carpeta}»`;
+  const que = { preparando: 'Preparando el sonido…', cuadrando: 'Mirando cuándo hablan', sacando: 'Sacando los subtítulos que trae…', grafica: 'Bajando lo de tu gráfica NVIDIA, solo esta vez', bajando: 'Bajando el modelo, solo esta vez', escuchando: 'Escuchando', limpiando: 'Oyéndola otra vez, sin la música', repasando: 'Repasando lo dudoso', nombres: 'Buscando los nombres', traduciendo: 'Traduciendo', guardando: 'Guardando…' }[t.fase] ?? 'Preparando…';
   return que + (t.restante ? ` / quedan ${dura(t.restante)}` : '');
 }
 function pintar(t) {
@@ -333,10 +360,12 @@ async function mirar() {
 // ---- entrar archivos: en su ventana se sabe dónde están; en un navegador hay que copiarlos ----
 async function subir(archivos) {
   $('elegir').disabled = true;
+  const van = [];   // todos juntos: así se sabe qué subtítulos son de qué película
   for (const f of archivos) {
     avisar(`Cargando ${f.name}…`);
-    await api('/api/subir?nombre=' + encodeURIComponent(f.name), 'POST', f).then(a => recibir([a]), e => recibir([{ error: `${f.name}: ${e.message}` }]));
+    await api('/api/subir?nombre=' + encodeURIComponent(f.name), 'POST', f).then(a => van.push(a), e => van.push({ error: `${f.name}: ${e.message}` }));
   }
+  recibir(van);
   $('elegir').disabled = false;
 }
 $('elegir').onclick = () => {

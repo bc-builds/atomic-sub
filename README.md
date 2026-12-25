@@ -24,6 +24,9 @@ y los subtítulos van a `Descargas/Atomic Sub`.
   reproductores los cogen solos. Nunca pisa un archivo que ya exista.
 - «Meterlos dentro» hace además una copia `.mkv` con los subtítulos dentro, sin recomprimir la imagen.
 - Si la película ya trae subtítulos en texto, los traduce sin escucharla, que es mucho más rápido. Los que son imagen (Blu-ray, DVD) no los puede leer.
+- ¿Tienes ya unos subtítulos (`.srt`, `.ass`, `.vtt`) pero van desfasados? Suéltalos con la película: mira cuándo hablan y los pone en hora, también si son de una
+  copia a otra velocidad (24/25 fps) o con escenas de más o de menos. No transcribe nada, así que tarda alrededor de un minuto y da igual el idioma. Si no son de esa película, lo dice.
+  Con pocas frases o casi sin voces claras se le puede escapar un corte.
 - Si cierras a medias, al volver a abrirla sigue por donde iba.
 - Si la película trae varios audios, marca el que parece el original. Se puede cambiar.
 - En Windows, con el instalador: clic derecho en el vídeo → **Subtitular con Atomic Sub** (en Windows 11, dentro de «Mostrar más opciones»).
@@ -62,7 +65,7 @@ Con el repositorio clonado no se toca nada: ahí se actualiza con `git pull`.
 
 ## Por dentro
 
-`app.py` (ventana, cola y API), `motor.py` (escuchar, traducir y guardar), `subtitulos.py` (cortar y cuadrar los tiempos),
+`app.py` (ventana, cola y API), `motor.py` (escuchar, traducir y guardar), `subtitulos.py` (cortar y cuadrar los tiempos), `cuadrar.py` (poner en hora los ajenos),
 `aprender.py` (lo que aprende de tus correcciones), `modelos.py` (bajar los modelos), `windows/` (instalador; sus pantallas salen de `windows/arte/generar.js`), `static/` (interfaz; `base.css` es la misma de Atomic Convert y Atomic Elo).
 
     .venv/bin/python -m unittest discover test

@@ -21,10 +21,11 @@ import imageio_ffmpeg
 import numpy as np
 
 import aprender
+import cuadrar
 import modelos
 import subtitulos
 import voz
-from idiomas import IDIOMAS, de_etiqueta, nombre, tres_letras
+from idiomas import IDIOMAS, adivinar, de_etiqueta, nombre, tres_letras
 from subtitulos import Palabra
 
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
@@ -126,6 +127,29 @@ def sacar_audio(ruta, pista, canales, seguir):
         raise ErrorUsuario("No he podido sacar el sonido de este archivo. Puede que esté dañado.")
     pico = float(np.abs(audio).max())
     return audio / pico * .95 if 0 < pico < .5 else audio   # muy bajito: se sube
+
+
+def cuando_hablan(ruta, pista, canales, dura, avisar, seguir):
+    """Lo seguro que está de que alguien habla, cada cuadrar.PASO segundos. Una película, en medio minuto."""
+    from faster_whisper.vad import get_vad_model
+    detector, tanda = get_vad_model(), 512 * 2 * 9375   # de cinco en cinco minutos
+
+    def con(*filtro):
+        junto, salen = bytearray(), []
+        for trozo in _tuberia(ruta, pista, filtro, 1, RITMO, seguir):
+            junto += trozo
+            while len(junto) >= tanda:
+                salen.append(detector(np.frombuffer(bytes(junto[:tanda]), np.int16).astype(np.float32) / 32768).ravel())
+                del junto[:tanda]
+                avisar("cuadrando", min(100 * len(salen) * tanda / 2 / RITMO / max(dura, 1), 100), None)
+        junto += bytes(-len(junto) % 1024)
+        return np.concatenate([*salen, detector(np.frombuffer(bytes(junto), np.int16).astype(np.float32) / 32768).ravel()]) if len(junto) > 1024 or salen else np.empty(0)
+    avisar("cuadrando", 0, None)
+    voz_ = con("pan=mono|c0=0.6*FC+0.2*FL+0.2*FR") if canales >= 6 else np.empty(0)
+    voz_ = voz_ if len(voz_) else con()
+    if not len(voz_):
+        raise ErrorUsuario("No he podido sacar el sonido de este archivo. Puede que esté dañado.")
+    return voz_
 
 
 def sacar_voz(ruta, pista, canales, carpeta, ini, dura, avisar, seguir):
@@ -597,6 +621,48 @@ def trozo(ruta, pista, ini, fin):
     return sale.getvalue()
 
 
+SUELTOS = {".srt", ".ass", ".ssa", ".vtt"}
+# lo que más sale en cada idioma: así se nota con qué alfabeto se guardó un archivo viejo
+ALFABETOS = [("cp932", "のいてにたなはをかるとしよ"), ("gb18030", "的我是你了不在有他这"), ("big5", "的我是你了不在有他這"), ("cp949", "이다는을에가지고하어"), ("cp1251", "оеаинтслвр"), ("cp1253", "αοειτνσρκ")]
+
+
+def _descifrar(crudo):
+    for alfabeto in ("utf-8-sig", *(["utf-16"] if crudo[:2] in (b"\xff\xfe", b"\xfe\xff") else [])):
+        try:
+            return crudo.decode(alfabeto)
+        except UnicodeDecodeError:
+            pass
+    mejor, texto = .2, crudo.decode("cp1252", errors="replace")   # el de casi toda Europa
+    for alfabeto, corrientes in ALFABETOS:
+        try:
+            t = crudo.decode(alfabeto)
+        except UnicodeDecodeError:
+            continue
+        raras = [c for c in t if ord(c) > 127]
+        nota = sum(c in corrientes for c in raras) / max(len(raras), 1)
+        if len(raras) > len(t) * .1 and nota > mejor:
+            mejor, texto = nota, t
+    return texto
+
+
+def leer_suelto(ruta):
+    """(subtítulos, idioma o None) de un archivo que te has bajado."""
+    ruta = Path(ruta)
+    if ruta.stat().st_size > 20_000_000:
+        raise ErrorUsuario("Es demasiado grande para ser unos subtítulos.")
+    texto = _descifrar(ruta.read_bytes())
+    if ruta.suffix.lower() != ".srt":
+        p = subprocess.run([FFMPEG, "-v", "error", "-f", "webvtt" if ruta.suffix.lower() == ".vtt" else "ass", "-i", "pipe:0", "-f", "srt", "-"],
+                           input=texto.encode("utf-8"), capture_output=True, creationflags=SIN_VENTANA, timeout=60)
+        subs = subtitulos.de_srt(p.stdout.decode("utf-8", "replace"))
+    else:
+        subs = [s for s in sorted(subtitulos.leer(texto), key=lambda s: s.ini) if s.texto and s.fin > s.ini]
+    if len(subs) < 3:
+        raise ErrorUsuario("No encuentro subtítulos en ese archivo.")
+    marca = re.split(r"[._\-\s\[\]()]+", ruta.stem.rstrip("])"))[-1]
+    return subs, adivinar(" ".join(s.texto for s in subs)) or de_etiqueta(marca if len(marca) < 4 else None)
+
+
 def leer_srt(ruta):
     crudo = Path(ruta).read_bytes()
     try:
@@ -673,6 +739,23 @@ def de_los_que_trae(ruta, elegido, idioma, subs, duracion, idiomas_, avisar, seg
     base = sacar_subs(ruta, elegido, duracion, seguir)
     if not base:
         return None
+    return _traducir_subs(base, ruta, idioma, subs, duracion, idiomas_, avisar, seguir)
+
+
+def poner_en_hora(ruta, srt, a, t, avisar, seguir):
+    """Lo mismo, con unos que te has bajado: primero se cuadran con lo que se oye."""
+    pista = a["pistas"][t["pista"]]
+    subs = leer_srt(srt)
+    c = cuadrar.cuadrar(subs, cuando_hablan(ruta, t["pista"], pista["canales"], a["duracion"], avisar, seguir), seguir)
+    if not c or not c.vale:
+        raise ErrorUsuario("Esos subtítulos no cuadran con lo que se oye. Puede que sean de otra película o de una versión muy distinta.")
+    print(f"Cuadrados: ritmo {c.ritmo:.4f}, acierto {c.acierto:.2f}, tramos {[(i, round(d, 2)) for i, d in c.tramos]}", flush=True)
+    t["cuadre"] = cuadrar.contar(c)
+    base = subs if t["cuadre"] == "ya iban en hora" else [s for s in c.subs if s.fin > .1]
+    return _traducir_subs(base, ruta, t["suelto"]["idioma"] or t["habla"], [], a["duracion"], t["idiomas"], avisar, seguir)
+
+
+def _traducir_subs(base, ruta, idioma, subs, duracion, idiomas_, avisar, seguir):
     pedidos = list(dict.fromkeys(idioma if i == "original" else i for i in idiomas_))
     listas = {idioma: base}
     for i in pedidos:   # si ya viene hecho en ese idioma, mejor que traducirlo
@@ -681,7 +764,7 @@ def de_los_que_trae(ruta, elegido, idioma, subs, duracion, idiomas_, avisar, seg
             listas[i] = hechos
     dudosas = []
     if faltan := [i for i in pedidos if i not in listas]:
-        frases = subtitulos.frases_de_subs(base)
+        frases = subtitulos.frases_de_subs(subtitulos.de_srt(subtitulos.a_srt(base)))
         if not frases:
             return None
         hechas, malas = traducir(frases, idioma, faltan, avisar, seguir)
@@ -696,7 +779,8 @@ def subtitular(ruta, a, t, carpeta, avisar, seguir):
     ruta = Path(ruta)
     if not ruta.is_file():
         raise ErrorUsuario("El archivo ya no está donde estaba.")
-    trae = t["sub"] is not None and de_los_que_trae(ruta, t["sub"], a["subs"][t["sub"]]["idioma"] or t["habla"], a["subs"], a["duracion"],
+    suelto = modelos.DATOS / "temporal" / f"{t['id']}.srt" if t.get("suelto") else None
+    trae = poner_en_hora(ruta, suelto, a, t, avisar, seguir) if suelto else t["sub"] is not None and de_los_que_trae(ruta, t["sub"], a["subs"][t["sub"]]["idioma"] or t["habla"], a["subs"], a["duracion"],
                                                     idiomas_, avisar, seguir)
     if trae:
         hablado, listas, dudosas = trae
@@ -713,7 +797,8 @@ def subtitular(ruta, a, t, carpeta, avisar, seguir):
     hechos = []
     try:
         for i in pedidos:
-            r = hueco(carpeta, ruta.stem, f".{i}.srt")
+            # si el que no cuadraba está al lado, que se distingan
+            r = hueco(carpeta, ruta.stem + " (cuadrado)" * bool(suelto and (Path(carpeta) / f"{ruta.stem}.{i}.srt").exists()), f".{i}.srt")
             hechos.append((i, r))
             # con BOM: si no, algunas teles y reproductores viejos destrozan los acentos
             r.write_text(subtitulos.a_srt(listas[i]), encoding="utf-8-sig", newline="\r\n")

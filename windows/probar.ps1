@@ -172,6 +172,32 @@ try {
   $t = Ultimo; $srt = Get-Content "$env:USERPROFILE\Downloads\Atomic Sub\trae.es.srt" -Raw -Encoding utf8; Write-Host $srt
   if ($t.estado -ne 'listo' -or -not $t.traia -or $srt -notmatch 'casa') { throw "No los ha traducido: $($t.error)" }
 
+  # --- unos subtitulos de fuera, desfasados 20 s: la voz es la de jfk, seis veces con silencios distintos
+  $trozos = @(); $k = 0; $lineas = @()
+  foreach ($h in 3, 7, 2, 9, 4, 6) {
+    & $ff -v error -y -f lavfi -t $h -i anullsrc=r=16000:cl=mono -c:a pcm_s16le "s$h.wav"
+    $trozos += "file 's$h.wav'", "file 'jfk.wav'"
+  }
+  & $ff -v error -y -i $flac -ar 16000 -ac 1 -c:a pcm_s16le -t 11 jfk.wav
+  [IO.File]::WriteAllText("$pwd\lista.txt", ($trozos -join "`n"))
+  & $ff -v error -y -f concat -safe 0 -i lista.txt -c copy hora.wav
+  $t0 = 20.0
+  foreach ($h in 3, 7, 2, 9, 4, 6) {
+    $t0 += $h
+    foreach ($f in @(0.3, 2.2, 'And so, my fellow Americans,'), @(3.3, 4.4, 'ask not'), @(5.4, 7.6, 'what your country can do for you,'), @(8.2, 10.5, 'ask what you can do for your country.')) {
+      $k++; $lineas += "$k", ('{0:hh\:mm\:ss\,fff} --> {1:hh\:mm\:ss\,fff}' -f [TimeSpan]::FromSeconds($t0 + $f[0]), [TimeSpan]::FromSeconds($t0 + $f[1])), $f[2], ''
+    }
+    $t0 += 11
+  }
+  [IO.File]::WriteAllText("$pwd\hora.srt", ($lineas -join "`r`n"))
+  $a = Subir "$pwd\hora.wav"; $s = Subir "$pwd\hora.srt"
+  if (-not $s.suelto -or $s.idioma -ne 'en') { throw "No entiende el .srt: $($s | ConvertTo-Json -Compress)" }
+  Api trabajos @{ archivo = $a.id; pista = 0; suelto = $s.id; idiomas = @('original'); calidad = 'buena' } | Out-Null
+  Esperar 'cuadra un .srt desfasado' 60 { (Ultimo).estado -notin 'cola', 'marcha' }
+  $c = Ultimo; $srt = Get-Content "$env:USERPROFILE\Downloads\Atomic Sub\hora.en.srt" -Raw -Encoding utf8; Write-Host $c.cuadre; Write-Host $srt.Substring(0, 80)
+  if ($c.cuadre -notmatch 'iban (19|20),\d s atrasados' -or $srt -notmatch '00:00:0[23],\d+ -->') { throw "No lo cuadra: $($c.error)" }
+  Invoke-RestMethod "$url/api/trabajos/$($c.id)" -Method Delete -Headers @{ 'X-Atomic' = 'sub' } | Out-Null
+
   # --- oir un trozo y corregirlo
   $w = Invoke-WebRequest "$url/api/trabajos/$($t.id)/oir?ini=1&fin=3"
   if ($w.RawContentLength -lt 50000) { throw 'No se oye el trozo' }
