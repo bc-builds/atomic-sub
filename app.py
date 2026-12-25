@@ -754,7 +754,7 @@ def esconder():
     contada = modelos.DATOS / "escondida.txt"   # la explicación, solo la primera vez
     if not contada.exists():
         contada.write_text("", encoding="utf-8")
-        icono.decir("Sigo aquí, vigilando", "Estoy junto al reloj. Para cerrarme del todo: clic derecho y «Salir».")
+        icono.decir("Sigo aquí, vigilando", "Estoy junto al reloj, en la flecha ^. Para cerrarme del todo: clic derecho y «Salir».")
 
 
 def salir():
@@ -784,7 +784,7 @@ def seguir_escondida():
             acabadas = [trabajos[i] for i, e in ahora.items() if i in trabajos and e != antes.get(i, "cola") and e in ("listo", "error")]
             antes = ahora
             if acabadas:
-                icono.decir(*resumen(acabadas))
+                icono.decir(*bandeja.resumen(*([archivos[t["archivo"]]["nombre"] for t in acabadas if t["estado"] == e] for e in ("listo", "error"))))
             n = actualizar.lista()
             if n and not actualizar.agotada(n) and time.monotonic() - ocio > OCIO and not hay_activos():
                 reinicio.set()
@@ -793,15 +793,6 @@ def seguir_escondida():
         except Exception:
             traceback.print_exc()
             time.sleep(60)
-
-
-def resumen(acabadas):
-    bien = [archivos[t["archivo"]]["nombre"] for t in acabadas if t["estado"] == "listo"]
-    mal = [archivos[t["archivo"]]["nombre"] for t in acabadas if t["estado"] == "error"]
-    falla = f"Con {'«' + mal[0] + '»' if len(mal) == 1 else f'{len(mal)} vídeos'} no he podido." if mal else ""
-    if not bien:
-        return "Algo no ha salido", falla + " Ábreme y te digo por qué."
-    return "Subtítulos listos", " ".join(filter(None, [f"«{bien[0]}»" if len(bien) == 1 else f"{len(bien)} vídeos", "/ " + falla if falla else ""]))
 
 
 # ---------- ventana ----------

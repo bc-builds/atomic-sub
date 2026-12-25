@@ -2,7 +2,7 @@
 param([string]$Instalador)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Add-Type 'using System;using System.Runtime.InteropServices;public class V{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);}'
+Add-Type 'using System;using System.Runtime.InteropServices;public class V{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern void keybd_event(byte k,byte s,uint f,UIntPtr e);}'
 New-Item -ItemType Directory -Force capturas | Out-Null
 function Captura($n) {
   $r = [Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -10,6 +10,7 @@ function Captura($n) {
   [Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size)
   $b.Save("$pwd\capturas\$n.png")
 }
+function ConWindows([byte]$k) { foreach ($t in @(0x5B, 0), @($k, 0), @($k, 2), @(0x5B, 2)) { [V]::keybd_event($t[0], 0, $t[1], [UIntPtr]::Zero) } }
 function Esperar($que, $s, [scriptblock]$c) {
   for ($i = 0; $i -lt $s * 2; $i++) { if (& $c) { Write-Host "ok: $que ($($i / 2) s)"; return }; Start-Sleep -Milliseconds 500 }
   Captura "fallo"; throw "No ha pasado: $que"
@@ -223,6 +224,14 @@ try {
   if (@(Lista | ForEach-Object { $_ }).Count -ne $cuantos + 1) { throw 'Ha hecho trabajos de mas' }
   Invoke-RestMethod "$url/api/trabajos/$($c.id)" -Method Delete -Headers @{ 'X-Atomic' = 'sub' } | Out-Null
 
+  # --- oir un trozo y corregirlo
+  $w = Invoke-WebRequest "$url/api/trabajos/$($t.id)/oir?ini=1&fin=3"
+  if ($w.RawContentLength -lt 50000) { throw 'No se oye el trozo' }
+  $antes = (($srt -split "`r?`n") | Select-Object -Skip 2 | Where-Object { $_ }) -join ' '
+  Api "trabajos/$($t.id)/dudas" @{ cambios = @(@{ idioma = 'es'; ini = 1; fin = 5; antes = $antes; texto = 'Corregido a mano.' }); vistas = @() } | Out-Null
+  if ((Get-Content "$env:USERPROFILE\Downloads\Atomic Sub\trae.es.srt" -Raw -Encoding utf8) -notmatch 'Corregido a mano') { throw 'No guarda lo corregido' }
+  Write-Host 'ok: se oye el trozo y guarda lo corregido'
+
   # --- en segundo plano: al cerrarla sigue junto al reloj, avisa, arranca con Windows y se actualiza sola
   $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
   function Arranque { (Get-ItemProperty $run -ErrorAction SilentlyContinue).'Atomic Sub' }
@@ -239,6 +248,8 @@ try {
   Copy-Item "$pelis\uno.mkv" "$vig\de fondo.mkv"; (Get-Item "$vig\de fondo.mkv").LastWriteTime = Get-Date
   Esperar 'escondida sigue subtitulando' 180 { Test-Path "$vig\de fondo.es.srt" }
   Start-Sleep 4; Captura '15-aviso'
+  ConWindows 0x4E; Start-Sleep 4; Captura '17-notificaciones'; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
+  ConWindows 0x42; Start-Sleep 1; [Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 3; Captura '18-reloj'; [Windows.Forms.SendKeys]::SendWait('{ESC}')
   Start-Process "$app\python\Atomic Sub.exe" "-I `"$app\escritorio.py`" --escondida" -Wait
   if (Ventana) { throw 'Arrancar con Windows ha abierto la ventana' }
   Start-Process "$app\python\Atomic Sub.exe" "-I `"$app\escritorio.py`"" -Wait
@@ -266,14 +277,6 @@ try {
   Start-Sleep 3; Captura '16-abierta'
   Api vigilada @{ carpeta = '' } | Out-Null
   if (Arranque) { throw 'Sigue arrancando con Windows' }
-
-  # --- oir un trozo y corregirlo
-  $w = Invoke-WebRequest "$url/api/trabajos/$($t.id)/oir?ini=1&fin=3"
-  if ($w.RawContentLength -lt 50000) { throw 'No se oye el trozo' }
-  $antes = (($srt -split "`r?`n") | Select-Object -Skip 2 | Where-Object { $_ }) -join ' '
-  Api "trabajos/$($t.id)/dudas" @{ cambios = @(@{ idioma = 'es'; ini = 1; fin = 5; antes = $antes; texto = 'Corregido a mano.' }); vistas = @() } | Out-Null
-  if ((Get-Content "$env:USERPROFILE\Downloads\Atomic Sub\trae.es.srt" -Raw -Encoding utf8) -notmatch 'Corregido a mano') { throw 'No guarda lo corregido' }
-  Write-Host 'ok: se oye el trozo y guarda lo corregido'
 
   # --- cerrar a medias: pregunta, se queda en pausa y luego sigue
   & $ff -v error -y -stream_loop 20 -i $flac larga.flac

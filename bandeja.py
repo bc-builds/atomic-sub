@@ -32,6 +32,14 @@ def sin_molestar(si):
     ctypes.windll.kernel32.SetPriorityClass(ctypes.c_void_p(-1), 0x4000 if si else 0x20)
 
 
+def resumen(bien, mal):
+    """(título, texto) del aviso, con los nombres de los que han salido y de los que no."""
+    falla = f"Con {'«' + mal[0] + '»' if len(mal) == 1 else f'{len(mal)} vídeos'} no he podido." if mal else ""
+    if not bien:
+        return "Algo no ha salido", falla + " Ábreme y te digo por qué."
+    return "Subtítulos listos", (f"«{bien[0]}»" if len(bien) == 1 else f"{len(bien)} vídeos") + (" / " + falla if falla else "")
+
+
 def menu(entradas):
     """El menú del icono, en blanco y negro. [(texto, qué hacer)]"""
     from System.Drawing import Color, Font, Pen, SolidBrush
