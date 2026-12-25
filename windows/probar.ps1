@@ -249,7 +249,7 @@ try {
   ConWindows 0x4E; Start-Sleep 4; [Windows.Forms.SendKeys]::SendWait(' '); Start-Sleep 1; Captura '19-molestar'; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1   # quita «No molestar»
   (Ventana).CloseMainWindow() | Out-Null
   Esperar 'al cerrarla se esconde' 15 { (Estado).escondida -and -not (Ventana) }
-  Start-Sleep 2; Captura '13-escondida'; $e = EnPantalla 'Sigo aqu.'; Write-Host "aviso al esconderse: $($e.Current.Name)"
+  Start-Sleep 5; Captura '13-escondida'
   if ((Proceso).PriorityClass -ne 'BelowNormal') { throw 'Escondida tiene que molestar menos' }
   $m = Start-Process "$app\python\python.exe" "-I `"$pwd\windows\menu.py`" `"$app`"" -PassThru -RedirectStandardOutput menu.txt -RedirectStandardError menu-mal.txt
   Start-Sleep 4; Captura '14-menu'; $m.WaitForExit(30000) | Out-Null
@@ -257,7 +257,7 @@ try {
   Copy-Item "$pelis\uno.mkv" "$vig\de fondo.mkv"; (Get-Item "$vig\de fondo.mkv").LastWriteTime = Get-Date
   Esperar 'escondida sigue subtitulando' 180 { Test-Path "$vig\de fondo.es.srt" }
   Start-Sleep 4; Captura '15-aviso'
-  $e = EnPantalla 'Subt.tulos listos'; Write-Host "aviso al acabar: $($e.Current.Name)"
+
   $e = EnPantalla '(Mostrar|Show) (iconos ocultos|hidden icons)'; Write-Host "flecha: $($e.Current.Name)"
   if ($e) { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 3 }
   $e = EnPantalla '^Atomic Sub'; Write-Host "icono: $($e.Current.Name) / $($e.Current.ClassName) / $($e.Current.BoundingRectangle)"
