@@ -39,6 +39,12 @@ function grupo(titulo, ...dentro) {
   f.append(crear('legend', '', titulo), o);
   return f;
 }
+const casillaDe = (nombre, texto, puesta) => {
+  const l = crear('label', 'marca'), m = crear('input');
+  Object.assign(m, { type: 'checkbox', name: nombre, defaultChecked: puesta });
+  l.append(m, crear('span', '', texto));
+  return l;
+};
 function describir(p) {
   const canales = { 1: 'mono', 2: 'estéreo', 6: '5.1', 8: '7.1' }[p.canales];
   return [p.idioma ? nombreDe(p.idioma) : `Pista ${p.n + 1}`, p.titulo, canales].filter(Boolean).join(' / ');
@@ -116,12 +122,6 @@ function pintarFicha() {
   const lh = crear('legend');
   fh.append(lh, habla);
 
-  const casillaDe = (nombre, texto, puesta) => {
-    const l = crear('label', 'marca'), m = crear('input');
-    Object.assign(m, { type: 'checkbox', name: nombre, defaultChecked: puesta });
-    l.append(m, crear('span', '', texto));
-    return l;
-  };
   const idi = recien ? ['original'] : dicho.has('calidad') ? dicho.getAll('idiomas') : recuerdo('idiomas', ['es']), cal = antes('calidad') ?? recuerdo('calidad', 'buena');
   const dos = casillaDe('dos', 'Los dos a la vez, con el original encima', dicho.has('calidad') ? dicho.has('dos') : recuerdo('dos', false));
   form.append(fh, grupo('Subtítulos en', ...sistema.aTraducir.map(i => opcion('checkbox', 'idiomas', i.id, i.nombre, idi.includes(i.id))),
@@ -404,6 +404,50 @@ $('novedad').lastElementChild.onclick = async ev => {
 void mirarNovedad();
 setInterval(mirarNovedad, 60e3);
 
+// ---- la carpeta vigilada ----
+function pintarVigilar() {
+  const v = sistema.vigilada;
+  $('vigilar').textContent = !v.carpeta ? 'Vigilar una carpeta' : v.esta ? `Vigilando «${v.nombre}»` : `No encuentro «${v.nombre}»`;
+  $('vigilar').title = v.carpeta ?? '';
+}
+$('vigilar').onclick = () => {
+  const v = sistema.vigilada, d = $('vigilada'), form = d.querySelector('form'), idi = v.idiomas ?? recuerdo('idiomas', ['es']), cal = v.calidad ?? recuerdo('calidad', 'buena');
+  form.carpeta.value = v.carpeta ?? '';
+  form.querySelector('.fila button').hidden = !window.pywebview?.api?.elegir_carpeta;
+  const dos = casillaDe('dos', 'Los dos a la vez, con el original encima', v.dos ?? recuerdo('dos', false));
+  form.querySelector('.como').replaceChildren(
+    grupo('Subtítulos en', ...sistema.aTraducir.map(i => opcion('checkbox', 'idiomas', i.id, i.nombre, idi.includes(i.id))), opcion('checkbox', 'idiomas', 'original', 'El que hablen', idi.includes('original'))), dos,
+    grupo('Calidad', ...sistema.calidades.map(c => opcion('radio', 'calidad', c.id, NOMBRES[c.id], c.id === cal))),
+    casillaDe('dentro', 'Meterlos dentro de una copia del vídeo (.mkv)', v.dentro ?? recuerdo('dentro', false)));
+  form.onchange = () => { dos.hidden = !new FormData(form).getAll('idiomas').some(i => i !== 'original'); };
+  form.onchange();
+  form.querySelector('.grupo .lleno').textContent = v.carpeta ? 'Guardar' : 'Vigilar';
+  $('novigilar').hidden = !v.carpeta;
+  decirVigilada();
+  d.showModal();
+};
+function decirVigilada(texto) {
+  const p = $('vigilada').querySelector('.dice');
+  p.hidden = !texto;
+  p.firstElementChild.textContent = texto ?? '';
+}
+async function ponerVigilada(datos) {
+  try {
+    sistema.vigilada = await api('/api/vigilada', 'POST', datos);
+    pintarVigilar();
+    $('vigilada').close();
+  } catch (e) { decirVigilada(e.message); }
+}
+$('vigilada').querySelector('form').onsubmit = ev => {
+  ev.preventDefault();
+  const d = new FormData(ev.currentTarget);
+  if (!d.get('carpeta').trim()) return decirVigilada('Dime qué carpeta.');
+  void ponerVigilada({ carpeta: d.get('carpeta'), idiomas: d.getAll('idiomas'), calidad: d.get('calidad'), dos: d.has('dos'), dentro: d.has('dentro') });
+};
+$('vigilada').querySelector('.fila button').onclick = async () => { const c = await window.pywebview.api.elegir_carpeta(); if (c) $('vigilada').querySelector('form').carpeta.value = c; };
+$('novigilar').onclick = () => ponerVigilada({ carpeta: '' });
+$('salirvigilada').onclick = () => $('vigilada').close();
+
 // ---- cerrar con trabajo a medias: lo pide la ventana (app.py, «al_cerrar») ----
 const cerrar = () => fallar(api('/api/cerrar', 'POST', {}));
 function preguntarCierre() {
@@ -421,12 +465,13 @@ function contarCambios(lineas) {
   void api('/api/novedades', 'POST', {}).catch(() => {});
 }
 
-$('elegir').disabled = true;
-fallar(api('/api/estado').then(s => { sistema = s; $('version').textContent = 'v' + s.version; $('version').hidden = !s.version; contarCambios(s.novedades); $('elegir').disabled = false; void recoger(); return mirar(); }));
+$('elegir').disabled = $('vigilar').disabled = true;
+fallar(api('/api/estado').then(s => { sistema = s; pintarVigilar(); $('vigilar').disabled = false; $('version').textContent = 'v' + s.version; $('version').hidden = !s.version; contarCambios(s.novedades); $('elegir').disabled = false; void recoger(); return mirar(); }));
 
 // ---- lo que llega del clic derecho en el Explorador ----
 async function recoger() {
-  const van = await api('/api/entrantes', 'POST', {}).catch(() => []);
+  const todo = await api('/api/entrantes', 'POST', {}).catch(() => []), van = todo.filter(x => !x.trabajo);
+  if (van.length < todo.length) void mirar();   // ha llegado algo a la carpeta vigilada
   if (van.length) { recibir(van); $('fichas').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
   setTimeout(recoger, 1000);
 }

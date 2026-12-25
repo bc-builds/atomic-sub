@@ -38,6 +38,7 @@ $json = ConvertTo-Json -Depth 5 @{ tag_name = 'v99.0.1'; assets = @(@{ name = 'n
 [IO.File]::WriteAllText("$falsa\lista.json", $json)
 $web = Start-Process python "-m http.server 9124 --bind 127.0.0.1 --directory `"$falsa`"" -PassThru -WindowStyle Hidden
 $env:ATOMIC_SUB_VERSIONES = 'http://127.0.0.1:9124/lista.json'
+$env:ATOMIC_SUB_QUIETO = '6'
 
 function Quieto { -not (Get-Process instalador*, 'Atomic-Sub-Instalador*' -ErrorAction SilentlyContinue) }
 function Fecha { (Get-Item "$app\python" -ErrorAction SilentlyContinue).CreationTime }
@@ -204,6 +205,23 @@ try {
   $c = Ultimo; $doble = Get-Content "$env:USERPROFILE\Downloads\Atomic Sub\trae (2).es.srt" -Raw -Encoding utf8; Write-Host $doble
   if ($doble -notmatch '(?s)<i>I never thought.*</i>.*casa') { throw "No van los dos juntos: $($c.error)" }
   Invoke-RestMethod "$url/api/trabajos/$($c.id)" -Method Delete -Headers @{ 'X-Atomic' = 'sub' } | Out-Null
+
+  # --- la carpeta vigilada: lo que habia no se toca, y lo que aun se esta escribiendo espera
+  $vig = "$pwd\Vigilada ñ"; mkdir $vig | Out-Null; Copy-Item trae.mkv "$vig\vieja.mkv"
+  Api vigilada @{ carpeta = $vig; idiomas = @('es'); calidad = 'rapida' } | Out-Null
+  $cuantos = @(Lista | ForEach-Object { $_ }).Count
+  $bytes = [IO.File]::ReadAllBytes("$pwd\trae.mkv")
+  $escribe = [IO.File]::Open("$vig\nueva.mkv", 'Create', 'Write', 'ReadWrite'); $escribe.Write($bytes, 0, $bytes.Length); $escribe.Flush()
+  Start-Sleep 35
+  if (@(Lista | ForEach-Object { $_ }).Count -ne $cuantos) { throw 'Ha empezado con un video a medio escribir' }
+  $escribe.Close()
+  Esperar 'la carpeta vigilada' 120 { Test-Path "$vig\nueva.es.srt" }
+  Esperar 'y acaba el trabajo' 30 { (Ultimo).estado -eq 'listo' }
+  if (Test-Path "$vig\vieja.es.srt") { throw 'Ha tocado la que ya estaba' }
+  $c = Ultimo
+  if (@(Lista | ForEach-Object { $_ }).Count -ne $cuantos + 1) { throw 'Ha hecho trabajos de mas' }
+  Invoke-RestMethod "$url/api/trabajos/$($c.id)" -Method Delete -Headers @{ 'X-Atomic' = 'sub' } | Out-Null
+  Api vigilada @{ carpeta = '' } | Out-Null
 
   # --- oir un trozo y corregirlo
   $w = Invoke-WebRequest "$url/api/trabajos/$($t.id)/oir?ini=1&fin=3"

@@ -89,3 +89,17 @@ option::checkmark { display: none; }
 #dudas .dice span { padding: 3px 10px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 #dudas > .grupo > * { flex: 1; }
 .ficha .tengo:not([hidden]) { display: block; margin-bottom: 20px; }
+
+/* ---- carpeta vigilada ---- */
+#vigilada { padding: 28px; width: min(620px, calc(100vw - 40px)); max-width: none; }
+#vigilada > p { margin: 14px 0 20px; }
+#vigilada .fila { margin-bottom: 20px; }
+#vigilada .fila > input { font-size: 13px; }
+#vigilada .fila > input:has(+ [hidden]) { border-right: 1px solid var(--b) !important; }
+#vigilada .opciones span { padding: 7px 12px; }
+#vigilada .marca { font-size: 13px; margin: -6px 0 12px; }
+#vigilada .dice { margin: 0 0 14px; }
+#vigilada .dice span { padding: 3px 10px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+#vigilada form > .grupo > * { flex: 1; }
+#vigilar { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 780px) { #vigilar { width: 100%; } }

@@ -26,6 +26,7 @@ import atomicplayer
 import modelos
 import motor
 import subtitulos
+import vigilada
 from idiomas import A_TRADUCIR, IDIOMAS, nombre
 from motor import Cancelado, ErrorUsuario
 
@@ -50,6 +51,8 @@ corrigiendo = threading.Lock()
 ventana = None
 novedades: list[str] = []                  # lo que ha cambiado desde la última vez, hasta que se enseña
 en_navegador = False                       # sin ventana propia
+ronda = vigilada.Vigilada()                # la carpeta vigilada
+cambio = threading.Event()                 # la acaban de cambiar: que mire ya
 entrantes: list[dict] = []                 # lo que llega de fuera (clic derecho en el Explorador) y la página aún no ha recogido
 cerrando = threading.Event()               # se deja todo en pausa
 cerrar_ya = threading.Event()              # ya se ha preguntado: que se cierre
@@ -260,7 +263,7 @@ def inicio():
 @app.get("/api/estado")
 def estado():
     return jsonify(
-        app="atomic-sub", player=atomicplayer.programa() is not None, version=actualizar.instalada(), archivos=len(archivos), grafica=motor.hay_grafica(), faltaGrafica=motor.falta_nvidia(), novedades=novedades,
+        app="atomic-sub", player=atomicplayer.programa() is not None, version=actualizar.instalada(), archivos=len(archivos), grafica=motor.hay_grafica(), faltaGrafica=motor.falta_nvidia(), novedades=novedades, vigilada=ficha_vigilada(),
         calidades=[{"id": c, "bytes": modelos.MODELOS[c][1], "bajado": modelos.bajado(c)} for c in CALIDADES],
         voz={"bytes": modelos.MODELOS["voz"][1], "bajado": modelos.bajado("voz")},
         traductor={"bytes": modelos.MODELOS["traductor"][1], "bajado": modelos.bajado("traductor")},
@@ -411,12 +414,77 @@ def crear():
     t["caidas"] = 0
     if isinstance(d.get("nombres"), str):   # lo que hay en la casilla manda: también para quitar los que sobren
         aprender.poner_nombres(a["nombre"], re.split(r"[,;\n]", d["nombres"][:2000]))
+    apuntar(t, a)
+    return jsonify(publico(t)), 201
+
+
+def apuntar(t, a):
     t["nombres"] = aprender.nombres(a["nombre"])
     encolar(t)
     with cerrojo:
         trabajos[t["id"]] = t
     guardar()
-    return jsonify(publico(t)), 201
+
+
+# ---------- la carpeta vigilada ----------
+
+def ficha_vigilada():
+    return {"carpeta": ronda.carpeta, "nombre": ronda.carpeta and (Path(ronda.carpeta).name or ronda.carpeta), "esta": ronda.esta(), **ronda.opciones}
+
+
+@app.post("/api/vigilada")
+def poner_vigilada():
+    d = request.get_json()
+    carpeta, idiomas_ = str(d.get("carpeta") or "").strip().strip('"'), d.get("idiomas")
+    if carpeta:
+        if d.get("calidad") not in CALIDADES or not isinstance(idiomas_, list) or not set(idiomas_) <= {"original", *A_TRADUCIR}:
+            raise ErrorUsuario("Petición incorrecta.")
+        if not idiomas_:
+            raise ErrorUsuario("Elige al menos un idioma para los subtítulos.")
+        if not os.path.isabs(carpeta) or not os.path.isdir(carpeta):
+            raise ErrorUsuario("No encuentro esa carpeta.")
+        carpeta = os.path.abspath(carpeta)
+        if Path(carpeta) in (Path.home(), Path(Path.home().anchor)):
+            raise ErrorUsuario("Ahí hay de todo. Elige una carpeta que sea solo de películas.")
+    with cerrojo:
+        ronda.poner(carpeta or None, {"idiomas": idiomas_, "calidad": d["calidad"], "dentro": bool(d.get("dentro")), "dos": bool(d.get("dos"))} if carpeta else {})
+    cambio.set()
+    return jsonify(ficha_vigilada())
+
+
+def hacer_la_ronda():
+    while True:
+        antes = time.monotonic()
+        try:
+            for ruta in ronda.nuevos():
+                recibir_nuevo(ruta)
+        except Exception:   # que un archivo raro no la pare para siempre
+            traceback.print_exc()
+        cambio.wait(max(10, 20 * (time.monotonic() - antes)))   # con una carpeta enorme, más de tarde en tarde
+        cambio.clear()
+
+
+def recibir_nuevo(ruta):
+    o = dict(ronda.opciones)
+    try:
+        if any(archivos[t["archivo"]]["ruta"] == ruta for t in list(trabajos.values())) or vigilada.ya_tiene(ruta, o["idiomas"], lambda r: motor.leer_suelto(r)[1]):
+            return ronda.visto(ruta)
+        a = archivos[registrar(ruta)["id"]]
+    except (ErrorUsuario, OSError) as e:   # dañado o sin sonido. Si cambia, se vuelve a mirar
+        print(f"De la carpeta vigilada, «{os.path.basename(ruta)}» no vale: {e}", flush=True)
+        return ronda.visto(ruta)
+    with cerrojo:
+        if ronda.opciones != o:   # justo la han cambiado o quitado
+            return
+        ronda.visto(ruta)
+        if any("(Atomic Sub)" in s["titulo"] for s in a["subs"]):   # una copia mía con otro nombre
+            return
+        sub, pista = a["sub"], a["pistas"][a["elegida"]]
+        if sub is not None and "original" in o["idiomas"] and a["subs"][sub]["idioma"] != pista["idioma"]:
+            sub = None   # para tener lo que dicen de verdad hay que escucharla
+        apuntar({"id": uuid.uuid4().hex, "archivo": a["id"], "pista": a["elegida"], "sub": sub, "habla": None, **o, "limpia": "auto", "suelto": None, "caidas": 0}, a)
+        entrantes.append({"trabajo": True})
+    print(f"De la carpeta vigilada: «{a['nombre']}»", flush=True)
 
 
 def encolar(t):
@@ -647,6 +715,10 @@ def lanzar(ruta):
 class Puente:
     """Lo que la página puede pedirle a la ventana."""
 
+    def elegir_carpeta(self):
+        import webview
+        return (ventana.create_file_dialog(webview.FileDialog.FOLDER) or [None])[0]
+
     def elegir(self, subs=False):
         import webview
         tipos = ("Vídeo, audio y subtítulos (*.mkv;*.mp4;*.avi;*.mov;*.m4v;*.webm;*.wmv;*.flv;*.mpg;*.mpeg;*.ts;*.m2ts;*.ogv;*.3gp;*.mp3;*.m4a;*.wav;*.flac;*.ogg;*.opus;*.aac;*.srt;*.ass;*.ssa;*.vtt)",
@@ -798,6 +870,7 @@ def main():
     limpiar_temporal()
     hilo = threading.Thread(target=servidor.run, daemon=True)
     hilo.start()
+    threading.Thread(target=hacer_la_ronda, daemon=True).start()
     if a.archivos:   # aparte: mirar los archivos no debe retrasar la ventana
         threading.Thread(target=lambda: entrantes.extend(registrar_varios(a.archivos)), daemon=True).start()
     en_navegador = a.sin_abrir or a.navegador

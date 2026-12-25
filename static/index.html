@@ -16,7 +16,7 @@
   <div class="caja">
     <div id="novedad" role="status" hidden><p></p><button type="button" class="accion">Actualizar</button></div>
     <p class="intro"><span class="banda">La escucho en su idioma y te escribo los subtítulos. Una o una temporada entera. ¿Tienes un .srt que va desfasado? Suéltalo con ella y lo cuadro. No sale nada de tu ordenador.</span></p>
-    <button id="elegir" class="lleno">Elegir película</button>
+    <div class="grupo"><button id="elegir" class="lleno">Elegir película</button><button id="vigilar" class="lleno hueco">Vigilar una carpeta</button></div>
     <input id="archivos" type="file" multiple hidden accept="video/*,audio/*,.mkv,.ts,.m2ts,.avi,.flv,.wmv,.srt,.ass,.ssa,.vtt">
     <div id="aviso" role="alert" hidden></div>
     <div id="fichas"></div>
@@ -34,6 +34,16 @@
   <ol></ol>
   <p class="dice" role="status" hidden><span class="inversa"></span></p>
   <div class="grupo"><button type="button" class="lleno" id="guardar">Guardar</button><button type="button" class="lleno hueco" id="salir">Cerrar</button></div>
+</dialog>
+<dialog id="vigilada" aria-labelledby="vigilada-t">
+  <h2 id="vigilada-t">Vigilar una carpeta</h2>
+  <p>Mientras me tengas abierta, cada vídeo nuevo que llegue ahí lo subtitulo solo. Lo que ya haya dentro no lo toco.</p>
+  <form>
+    <div class="fila"><input type="text" name="carpeta" aria-label="Carpeta" placeholder="Ruta de la carpeta" autocomplete="off" spellcheck="false"><button type="button" class="accion">Elegir</button></div>
+    <div class="como"></div>
+    <p class="dice" role="status" hidden><span class="inversa"></span></p>
+    <div class="grupo"><button class="lleno">Vigilar</button><button type="button" class="lleno hueco" id="novigilar">Dejar de vigilar</button><button type="button" class="lleno hueco" id="salirvigilada">Cerrar</button></div>
+  </form>
 </dialog>
 <dialog id="cierre" aria-labelledby="cierre-t">
   <h2 id="cierre-t">Hay subtítulos a medias</h2>
