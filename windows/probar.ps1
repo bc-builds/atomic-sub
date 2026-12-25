@@ -1,7 +1,7 @@
 # Instala con la interfaz de verdad, subtitula, se actualiza sola y se desinstala. Deja capturas en capturas\
 param([string]$Instalador)
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 Add-Type 'using System;using System.Runtime.InteropServices;public class V{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern void keybd_event(byte k,byte s,uint f,UIntPtr e);}'
 New-Item -ItemType Directory -Force capturas | Out-Null
 function Captura($n) {
@@ -11,6 +11,14 @@ function Captura($n) {
   $b.Save("$pwd\capturas\$n.png")
 }
 function ConWindows([byte]$k) { foreach ($t in @(0x5B, 0), @($k, 0), @($k, 2), @(0x5B, 2)) { [V]::keybd_event($t[0], 0, $t[1], [UIntPtr]::Zero) } }
+# lo que hay en pantalla con ese nombre, sea del programa que sea
+function EnPantalla($patron) {
+  $todo = [Windows.Automation.Condition]::TrueCondition
+  foreach ($v in [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $todo)) {
+    if ($v.Current.ClassName -notin 'Shell_TrayWnd', 'TopLevelWindowForOverflowXamlIsland', 'NotifyIconOverflowWindow', 'Windows.UI.Core.CoreWindow', 'WindowsForms10.Window') { if ($v.Current.ClassName -notlike 'WindowsForms10*') { continue } }
+    foreach ($e in $v.FindAll('Subtree', $todo)) { if ($e.Current.Name -match $patron) { return $e } }
+  }
+}
 function Esperar($que, $s, [scriptblock]$c) {
   for ($i = 0; $i -lt $s * 2; $i++) { if (& $c) { Write-Host "ok: $que ($($i / 2) s)"; return }; Start-Sleep -Milliseconds 500 }
   Captura "fallo"; throw "No ha pasado: $que"
@@ -238,9 +246,10 @@ try {
   if (Arranque) { throw 'Arranca con Windows sin que nadie lo pida' }
   Api vigilada @{ carpeta = $vig; idiomas = @('es'); calidad = 'rapida'; fondo = $true } | Out-Null
   if ((Arranque) -ne "`"$app\python\Atomic Sub.exe`" -I `"$app\escritorio.py`" --escondida") { throw "No arranca con Windows: $(Arranque)" }
+  ConWindows 0x4E; Start-Sleep 4; [Windows.Forms.SendKeys]::SendWait(' '); Start-Sleep 1; Captura '19-molestar'; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1   # quita «No molestar»
   (Ventana).CloseMainWindow() | Out-Null
   Esperar 'al cerrarla se esconde' 15 { (Estado).escondida -and -not (Ventana) }
-  Start-Sleep 2; Captura '13-escondida'
+  Start-Sleep 2; Captura '13-escondida'; $e = EnPantalla 'Sigo aqu.'; Write-Host "aviso al esconderse: $($e.Current.Name)"
   if ((Proceso).PriorityClass -ne 'BelowNormal') { throw 'Escondida tiene que molestar menos' }
   $m = Start-Process "$app\python\python.exe" "-I `"$pwd\windows\menu.py`" `"$app`"" -PassThru -RedirectStandardOutput menu.txt -RedirectStandardError menu-mal.txt
   Start-Sleep 4; Captura '14-menu'; $m.WaitForExit(30000) | Out-Null
@@ -248,8 +257,13 @@ try {
   Copy-Item "$pelis\uno.mkv" "$vig\de fondo.mkv"; (Get-Item "$vig\de fondo.mkv").LastWriteTime = Get-Date
   Esperar 'escondida sigue subtitulando' 180 { Test-Path "$vig\de fondo.es.srt" }
   Start-Sleep 4; Captura '15-aviso'
+  $e = EnPantalla 'Subt.tulos listos'; Write-Host "aviso al acabar: $($e.Current.Name)"
+  $e = EnPantalla '(Mostrar|Show) (iconos ocultos|hidden icons)'; Write-Host "flecha: $($e.Current.Name)"
+  if ($e) { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 3 }
+  $e = EnPantalla '^Atomic Sub'; Write-Host "icono: $($e.Current.Name) / $($e.Current.ClassName) / $($e.Current.BoundingRectangle)"
+  Captura '18-reloj'
+  [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
   ConWindows 0x4E; Start-Sleep 4; Captura '17-notificaciones'; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
-  ConWindows 0x42; Start-Sleep 1; [Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 3; Captura '18-reloj'; [Windows.Forms.SendKeys]::SendWait('{ESC}')
   Start-Process "$app\python\Atomic Sub.exe" "-I `"$app\escritorio.py`" --escondida" -Wait
   if (Ventana) { throw 'Arrancar con Windows ha abierto la ventana' }
   Start-Process "$app\python\Atomic Sub.exe" "-I `"$app\escritorio.py`"" -Wait
