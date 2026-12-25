@@ -59,6 +59,8 @@ Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.{#Ext[I]}\shell\At
 
 [Run]
 Filename: "{app}\python\Atomic Sub.exe"; Parameters: "-I ""{app}\escritorio.py"""; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,Atomic Sub}"; Flags: nowait postinstall skipifsilent
+; se ha actualizado sola en segundo plano: vuelve junto al reloj
+Filename: "{app}\python\Atomic Sub.exe"; Parameters: "-I ""{app}\escritorio.py"" --escondida"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent; Check: ReabrirEscondida
 ; «Reiniciar ahora» en la app: se actualiza sin preguntar y se vuelve a abrir
 Filename: "{app}\python\Atomic Sub.exe"; Parameters: "-I ""{app}\escritorio.py"""; WorkingDir: "{app}"; Flags: nowait skipifnotsilent; Check: Reabrir
 
@@ -101,6 +103,11 @@ end;
 function Reabrir(): Boolean;
 begin
   Result := ExpandConstant('{param:REABRIR|0}') = '1';
+end;
+
+function ReabrirEscondida(): Boolean;
+begin
+  Result := ExpandConstant('{param:REABRIR|0}') = '2';
 end;
 
 { medidas de arte/generar.js, pasadas a la escala de esta pantalla }
@@ -285,5 +292,8 @@ end;
 
 procedure CurUninstallStepChanged(Paso: TUninstallStep);
 begin
-  if Paso = usUninstall then CerrarApp();
+  if Paso <> usUninstall then Exit;
+  CerrarApp();
+  { arrancar con Windows: lo pone la app (bandeja.py) }
+  RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Atomic Sub');
 end;

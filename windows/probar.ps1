@@ -39,6 +39,7 @@ $json = ConvertTo-Json -Depth 5 @{ tag_name = 'v99.0.1'; assets = @(@{ name = 'n
 $web = Start-Process python "-m http.server 9124 --bind 127.0.0.1 --directory `"$falsa`"" -PassThru -WindowStyle Hidden
 $env:ATOMIC_SUB_VERSIONES = 'http://127.0.0.1:9124/lista.json'
 $env:ATOMIC_SUB_QUIETO = '6'
+$env:ATOMIC_SUB_OCIO = '8'
 
 function Quieto { -not (Get-Process instalador*, 'Atomic-Sub-Instalador*' -ErrorAction SilentlyContinue) }
 function Fecha { (Get-Item "$app\python" -ErrorAction SilentlyContinue).CreationTime }
@@ -221,7 +222,50 @@ try {
   $c = Ultimo
   if (@(Lista | ForEach-Object { $_ }).Count -ne $cuantos + 1) { throw 'Ha hecho trabajos de mas' }
   Invoke-RestMethod "$url/api/trabajos/$($c.id)" -Method Delete -Headers @{ 'X-Atomic' = 'sub' } | Out-Null
+
+  # --- en segundo plano: al cerrarla sigue junto al reloj, avisa, arranca con Windows y se actualiza sola
+  $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+  function Arranque { (Get-ItemProperty $run -ErrorAction SilentlyContinue).'Atomic Sub' }
+  if (Arranque) { throw 'Arranca con Windows sin que nadie lo pida' }
+  Api vigilada @{ carpeta = $vig; idiomas = @('es'); calidad = 'rapida'; fondo = $true } | Out-Null
+  if ((Arranque) -ne "`"$app\python\Atomic Sub.exe`" -I `"$app\escritorio.py`" --escondida") { throw "No arranca con Windows: $(Arranque)" }
+  (Ventana).CloseMainWindow() | Out-Null
+  Esperar 'al cerrarla se esconde' 15 { (Estado).escondida -and -not (Ventana) }
+  Start-Sleep 2; Captura '13-escondida'
+  if ((Proceso).PriorityClass -ne 'BelowNormal') { throw 'Escondida tiene que molestar menos' }
+  $m = Start-Process "$app\python\python.exe" "-I `"$pwd\windows\menu.py`" `"$app`"" -PassThru -RedirectStandardOutput menu.txt -RedirectStandardError menu-mal.txt
+  Start-Sleep 4; Captura '14-menu'; $m.WaitForExit(30000) | Out-Null
+  if ((Get-Content menu.txt -Raw) -notmatch "'abrir', 'salir'") { throw "El menu no va: $(Get-Content menu-mal.txt -Raw)" }
+  Copy-Item "$pelis\uno.mkv" "$vig\de fondo.mkv"; (Get-Item "$vig\de fondo.mkv").LastWriteTime = Get-Date
+  Esperar 'escondida sigue subtitulando' 180 { Test-Path "$vig\de fondo.es.srt" }
+  Start-Sleep 4; Captura '15-aviso'
+  Start-Process "$app\python\Atomic Sub.exe" "-I `"$app\escritorio.py`" --escondida" -Wait
+  if (Ventana) { throw 'Arrancar con Windows ha abierto la ventana' }
+  Start-Process "$app\python\Atomic Sub.exe" "-I `"$app\escritorio.py`"" -Wait
+  Esperar 'abrirla la trae' 15 { (Ventana) -and -not (Estado).escondida }
+  if ((Proceso).PriorityClass -ne 'Normal') { throw 'Se ha quedado lenta' }
+  $c = Ultimo; if ($c.estado -ne 'listo') { throw "De fondo: $($c.error)" }
+  Invoke-RestMethod "$url/api/trabajos/$($c.id)" -Method Delete -Headers @{ 'X-Atomic' = 'sub' } | Out-Null
+  $cuantos = (Lista).Count
+
+  [IO.File]::WriteAllText("$falsa\nada.json", $json.Replace('99.0.1', '99.0.2'))   # sigue siendo este instalador: lo intenta dos veces
+  Proceso | Stop-Process -Force; Start-Sleep 3
+  $fecha = Fecha
+  Start-Process cmd "/c start `"`" $(Arranque)" -WindowStyle Hidden
+  Esperar 'arranca escondida' 60 { (Estado).escondida }
+  if (Ventana) { throw 'Ha arrancado con la ventana puesta' }
+  Esperar 'se actualiza sola sin que nadie la vea' 240 { (Fecha) -and (Fecha) -ne $fecha -and (Quieto) -and (Estado).escondida }
+  Esperar 'y a los dos intentos lo deja' 240 { (Get-Content "$datos\registro.txt" -Raw -Encoding utf8) -match '99\.0\.2 no se ha instalado \(intento 2 de 2\)' -and (Estado).escondida }
+  Remove-Item "$falsa\nada.json"
+  if (Ventana) { throw 'Al actualizarse ha abierto la ventana' }
+  if ((Lista).Count -ne $cuantos) { throw 'Al actualizarse ha perdido la lista' }
+  $antes = (Proceso).Id; Start-Sleep 20
+  if ((Proceso).Id -ne $antes) { throw 'No para de actualizarse' }
+  Start-Process "$app\python\Atomic Sub.exe" "-I `"$app\escritorio.py`"" -Wait
+  Esperar 'y se deja abrir' 15 { Ventana }
+  Start-Sleep 3; Captura '16-abierta'
   Api vigilada @{ carpeta = '' } | Out-Null
+  if (Arranque) { throw 'Sigue arrancando con Windows' }
 
   # --- oir un trozo y corregirlo
   $w = Invoke-WebRequest "$url/api/trabajos/$($t.id)/oir?ini=1&fin=3"
@@ -255,9 +299,12 @@ try {
   if (Test-Path "$datos\registro.txt") { Write-Host '--- registro'; Get-Content "$datos\registro.txt" -Encoding utf8 }
 }
 Stop-Process -Id $web.Id -Force
+Api vigilada @{ carpeta = $vig; idiomas = @('es'); calidad = 'rapida'; fondo = $true } | Out-Null
+if (-not (Arranque)) { throw 'No se ha vuelto a poner' }
 Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait
 Esperar 'se desinstala' 60 { -not (Test-Path "$app\python") }
 Esperar 'no deja los modelos ocupando sitio' 30 { -not (Test-Path $datos) }
+if (Arranque) { throw 'Desinstalada, sigue arrancando con Windows' }
 if (Test-Path 'HKCU:\Software\Classes\SystemFileAssociations\.mkv\shell\AtomicSub') { throw 'El menu del clic derecho sigue ahi' }
 if (-not (Test-Path "$env:USERPROFILE\Downloads\Atomic Sub\jfk.es.srt")) { throw 'Ha borrado los subtitulos' }
 Write-Host 'TODO BIEN'

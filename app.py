@@ -22,6 +22,7 @@ from flask import Flask, Response, abort, jsonify, request, send_file
 
 import actualizar
 import aprender
+import bandeja
 import atomicplayer
 import modelos
 import motor
@@ -52,6 +53,8 @@ ventana = None
 novedades: list[str] = []                  # lo que ha cambiado desde la última vez, hasta que se enseña
 en_navegador = False                       # sin ventana propia
 ronda = vigilada.Vigilada()                # la carpeta vigilada
+icono: "bandeja.Bandeja | None" = None     # junto al reloj, si sigue en segundo plano
+escondida = threading.Event()              # la ventana está cerrada, pero la app sigue
 cambio = threading.Event()                 # la acaban de cambiar: que mire ya
 entrantes: list[dict] = []                 # lo que llega de fuera (clic derecho en el Explorador) y la página aún no ha recogido
 cerrando = threading.Event()               # se deja todo en pausa
@@ -264,6 +267,7 @@ def inicio():
 def estado():
     return jsonify(
         app="atomic-sub", player=atomicplayer.programa() is not None, version=actualizar.instalada(), archivos=len(archivos), grafica=motor.hay_grafica(), faltaGrafica=motor.falta_nvidia(), novedades=novedades, vigilada=ficha_vigilada(),
+        hayFondo=bandeja.HAY and not en_navegador, escondida=escondida.is_set(),
         calidades=[{"id": c, "bytes": modelos.MODELOS[c][1], "bajado": modelos.bajado(c)} for c in CALIDADES],
         voz={"bytes": modelos.MODELOS["voz"][1], "bajado": modelos.bajado("voz")},
         traductor={"bytes": modelos.MODELOS["traductor"][1], "bajado": modelos.bajado("traductor")},
@@ -446,8 +450,21 @@ def poner_vigilada():
         carpeta = os.path.abspath(carpeta)
         if Path(carpeta) in (Path.home(), Path(Path.home().anchor)):
             raise ErrorUsuario("Ahí hay de todo. Elige una carpeta que sea solo de películas.")
+    fondo = bool(carpeta and d.get("fondo")) and bandeja.HAY and not en_navegador
+    if fondo or ronda.opciones.get("fondo"):
+        try:
+            bandeja.arrancar_con_windows(fondo)
+            poner_icono(fondo)
+        except Exception:
+            traceback.print_exc()
+            if fondo and not icono:
+                try:
+                    bandeja.arrancar_con_windows(False)
+                except OSError:
+                    pass
+            raise ErrorUsuario("Windows no me deja quedarme en segundo plano. Prueba sin esa casilla.")
     with cerrojo:
-        ronda.poner(carpeta or None, {"idiomas": idiomas_, "calidad": d["calidad"], "dentro": bool(d.get("dentro")), "dos": bool(d.get("dos"))} if carpeta else {})
+        ronda.poner(carpeta or None, {"idiomas": idiomas_, "calidad": d["calidad"], "dentro": bool(d.get("dentro")), "dos": bool(d.get("dos")), "fondo": fondo} if carpeta else {})
     cambio.set()
     return jsonify(ficha_vigilada())
 
@@ -465,7 +482,8 @@ def hacer_la_ronda():
 
 
 def recibir_nuevo(ruta):
-    o = dict(ronda.opciones)
+    todas = dict(ronda.opciones)
+    o = {k: v for k, v in todas.items() if k != "fondo"}
     try:
         if any(archivos[t["archivo"]]["ruta"] == ruta for t in list(trabajos.values())) or vigilada.ya_tiene(ruta, o["idiomas"], lambda r: motor.leer_suelto(r)[1]):
             return ronda.visto(ruta)
@@ -474,7 +492,7 @@ def recibir_nuevo(ruta):
         print(f"De la carpeta vigilada, «{os.path.basename(ruta)}» no vale: {e}", flush=True)
         return ronda.visto(ruta)
     with cerrojo:
-        if ronda.opciones != o:   # justo la han cambiado o quitado
+        if ronda.opciones != todas:   # justo la han cambiado o quitado
             return
         ronda.visto(ruta)
         if any("(Atomic Sub)" in s["titulo"] for s in a["subs"]):   # una copia mía con otro nombre
@@ -710,6 +728,82 @@ def lanzar(ruta):
         raise ErrorUsuario(f"No tienes ningún programa que abra esto. Está en {ruta}")
 
 
+# ---------- en segundo plano ----------
+
+OCIO = float(os.environ.get("ATOMIC_SUB_OCIO", 600))   # escondida y sin nada que hacer tanto rato: puede ponerse la versión nueva
+
+
+def poner_icono(si):
+    global icono
+    if si and not icono:
+        icono = bandeja.Bandeja(ventana, lambda: aparte(traer_delante), lambda: aparte(salir))
+    elif not si and icono:
+        icono.quitar()
+        icono = None
+
+
+def aparte(hacer):
+    threading.Thread(target=hacer, daemon=True).start()
+
+
+def esconder():
+    """Se cierra la ventana, pero sigue vigilando."""
+    escondida.set()
+    ventana.hide()
+    bandeja.sin_molestar(True)
+    contada = modelos.DATOS / "escondida.txt"   # la explicación, solo la primera vez
+    if not contada.exists():
+        contada.write_text("", encoding="utf-8")
+        icono.decir("Sigo aquí, vigilando", "Estoy junto al reloj. Para cerrarme del todo: clic derecho y «Salir».")
+
+
+def salir():
+    if hay_activos():
+        traer_delante()
+        ventana.evaluate_js("preguntarCierre()")
+    else:
+        cerrar_ya.set()
+        ventana.destroy()
+
+
+def seguir_escondida():
+    """Avisa de lo que va acabando y, como nunca se cierra, busca un rato muerto para ponerse la versión nueva."""
+    antes, ocio = {t["id"]: t["estado"] for t in list(trabajos.values())}, time.monotonic()
+    while True:
+        time.sleep(2)
+        try:
+            ahora = {t["id"]: t["estado"] for t in list(trabajos.values())}
+            libre = not any(e in ACTIVOS for e in ahora.values())
+            if not (icono and escondida.is_set()):
+                antes, ocio = ahora, time.monotonic()
+                continue
+            if not libre:   # se cuenta todo junto al final: una temporada entera serían diez avisos
+                ocio = time.monotonic()
+                antes = {i: e if e in ACTIVOS else antes.get(i, "cola") for i, e in ahora.items()}
+                continue
+            acabadas = [trabajos[i] for i, e in ahora.items() if i in trabajos and e != antes.get(i, "cola") and e in ("listo", "error")]
+            antes = ahora
+            if acabadas:
+                icono.decir(*resumen(acabadas))
+            n = actualizar.lista()
+            if n and not actualizar.agotada(n) and time.monotonic() - ocio > OCIO and not hay_activos():
+                reinicio.set()
+                ventana.destroy()
+                return
+        except Exception:
+            traceback.print_exc()
+            time.sleep(60)
+
+
+def resumen(acabadas):
+    bien = [archivos[t["archivo"]]["nombre"] for t in acabadas if t["estado"] == "listo"]
+    mal = [archivos[t["archivo"]]["nombre"] for t in acabadas if t["estado"] == "error"]
+    falla = f"Con {'«' + mal[0] + '»' if len(mal) == 1 else f'{len(mal)} vídeos'} no he podido." if mal else ""
+    if not bien:
+        return "Algo no ha salido", falla + " Ábreme y te digo por qué."
+    return "Subtítulos listos", " ".join(filter(None, [f"«{bien[0]}»" if len(bien) == 1 else f"{len(bien)} vídeos", "/ " + falla if falla else ""]))
+
+
 # ---------- ventana ----------
 
 class Puente:
@@ -729,7 +823,7 @@ class Puente:
 
 
 def abrir_ventana(url):
-    """La app en su propia ventana. False si en este ordenador no se puede."""
+    """La app en su propia ventana, o solo su icono si está escondida. False si en este ordenador no se puede."""
     global ventana
     try:
         import webview
@@ -749,8 +843,13 @@ def abrir_ventana(url):
 
     def al_cerrar():
         """Con trabajo a medias, primero pregunta la página. False: no se cierra."""
-        if cerrar_ya.is_set() or reinicio.is_set() or actualizar.apagando() or not hay_activos():
+        if cerrar_ya.is_set() or reinicio.is_set() or actualizar.apagando() or not (icono or hay_activos()):
+            if icono:
+                icono.quitar()
             return True
+        if icono:
+            aparte(esconder)   # el hilo de la ventana está esperando esta respuesta
+            return False
 
         def preguntar():   # aparte: el hilo de la ventana está esperando esta respuesta
             try:
@@ -763,6 +862,13 @@ def abrir_ventana(url):
         threading.Thread(target=preguntar, daemon=True).start()
         return False
 
+    def con_icono():
+        try:
+            poner_icono(True)
+        except Exception:   # sin icono no habría forma de encontrarla
+            traceback.print_exc()
+            traer_delante()
+
     ancho, alto, x, y = 1240, 860, None, None
     if sys.platform == "win32":
         import ctypes
@@ -771,9 +877,13 @@ def abrir_ventana(url):
         x, y = (pantalla[0] - ancho) // 2, max(0, (pantalla[1] - 48 - alto) // 2)   # centrada, sin contar la barra de tareas
 
     try:
-        ventana = webview.create_window("Atomic Sub", url, js_api=Puente(), width=ancho, height=alto, x=x, y=y, min_size=(420, 560), background_color="#000000")
+        ventana = webview.create_window("Atomic Sub", url, js_api=Puente(), width=ancho, height=alto, x=x, y=y, min_size=(420, 560), background_color="#000000", hidden=escondida.is_set())
         ventana.events.loaded += cargada
         ventana.events.closing += al_cerrar
+        if bandeja.HAY and ronda.opciones.get("fondo"):
+            ventana.events.before_show += con_icono
+        if bandeja.HAY:
+            aparte(seguir_escondida)
         if sys.platform == "win32":
             ventana.events.shown += titulo_negro
         webview.start(private_mode=False, storage_path=str(modelos.DATOS / "ventana"))   # hasta que se cierra
@@ -787,6 +897,9 @@ def abrir_ventana(url):
 def traer_delante():
     if not ventana:   # aún se está abriendo
         return
+    if escondida.is_set():
+        escondida.clear()
+        bandeja.sin_molestar(False)
     ventana.show()
     if sys.platform != "win32":
         return ventana.restore()
@@ -841,14 +954,22 @@ def main():
     p.add_argument("--puerto", type=int, default=PUERTO)
     p.add_argument("--navegador", action="store_true", help="en el navegador en vez de en su ventana")
     p.add_argument("--sin-abrir", action="store_true", help="no abrir nada: solo el servidor")
+    p.add_argument("--escondida", action="store_true", help="solo el icono junto al reloj: así arranca con Windows")
     a = p.parse_args()
+    if a.escondida:
+        if not (bandeja.HAY and ronda.opciones.get("fondo")):   # ya no toca
+            return bandeja.arrancar_con_windows(False) if bandeja.HAY else None
+        escondida.set()
+        bandeja.sin_molestar(True)
     url = f"http://localhost:{a.puerto}"
 
     try:
         servidor = crear_servidor(a.puerto)
     except OSError:
         if not ya_abierta(url):
-            sys.exit(f"El puerto {a.puerto} lo usa otro programa. Prueba con --puerto 8776")
+            sys.exit(0 if a.escondida else f"El puerto {a.puerto} lo usa otro programa. Prueba con --puerto 8776")
+        if a.escondida:
+            return
         if sys.platform == "win32":
             import ctypes
             ctypes.windll.user32.AllowSetForegroundWindow(-1)   # si no, Windows no la deja ponerse delante
@@ -878,6 +999,8 @@ def main():
     try:
         if en_navegador or not abrir_ventana(url):
             en_navegador = True
+            if a.escondida and not a.archivos:   # nadie la ha llamado: no es momento de abrir el navegador
+                os._exit(0)
             if not a.sin_abrir:
                 webbrowser.open(url)
             if actualizar.INSTALADA:   # sin ventana ni consola no habría forma de cerrarla
@@ -907,7 +1030,7 @@ def main():
     guardar()
     limpiar_temporal()
     servidor.close()
-    actualizar.al_cerrar(reinicio.is_set())
+    actualizar.al_cerrar(reinicio.is_set(), escondida.is_set())
     if a_medias:
         sys.stdout.flush()
         os._exit(0)   # si no, Python esperaría a que acabe el trozo que está escuchando

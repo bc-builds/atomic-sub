@@ -418,7 +418,8 @@ $('vigilar').onclick = () => {
   form.querySelector('.como').replaceChildren(
     grupo('Subtítulos en', ...sistema.aTraducir.map(i => opcion('checkbox', 'idiomas', i.id, i.nombre, idi.includes(i.id))), opcion('checkbox', 'idiomas', 'original', 'El que hablen', idi.includes('original'))), dos,
     grupo('Calidad', ...sistema.calidades.map(c => opcion('radio', 'calidad', c.id, NOMBRES[c.id], c.id === cal))),
-    casillaDe('dentro', 'Meterlos dentro de una copia del vídeo (.mkv)', v.dentro ?? recuerdo('dentro', false)));
+    casillaDe('dentro', 'Meterlos dentro de una copia del vídeo (.mkv)', v.dentro ?? recuerdo('dentro', false)),
+    ...(sistema.hayFondo ? [casillaDe('fondo', 'En segundo plano: arranco con Windows y sigo junto al reloj aunque cierres', v.fondo ?? false)] : []));
   form.onchange = () => { dos.hidden = !new FormData(form).getAll('idiomas').some(i => i !== 'original'); };
   form.onchange();
   form.querySelector('.grupo .lleno').textContent = v.carpeta ? 'Guardar' : 'Vigilar';
@@ -442,7 +443,7 @@ $('vigilada').querySelector('form').onsubmit = ev => {
   ev.preventDefault();
   const d = new FormData(ev.currentTarget);
   if (!d.get('carpeta').trim()) return decirVigilada('Dime qué carpeta.');
-  void ponerVigilada({ carpeta: d.get('carpeta'), idiomas: d.getAll('idiomas'), calidad: d.get('calidad'), dos: d.has('dos'), dentro: d.has('dentro') });
+  void ponerVigilada({ carpeta: d.get('carpeta'), idiomas: d.getAll('idiomas'), calidad: d.get('calidad'), dos: d.has('dos'), dentro: d.has('dentro'), fondo: d.has('fondo') });
 };
 $('vigilada').querySelector('.fila button').onclick = async () => { const c = await window.pywebview.api.elegir_carpeta(); if (c) $('vigilada').querySelector('form').carpeta.value = c; };
 $('novigilar').onclick = () => ponerVigilada({ carpeta: '' });
@@ -462,7 +463,9 @@ function contarCambios(lineas) {
   if (!lineas.length) return;
   $('cambios').querySelector('ul').replaceChildren(...lineas.map(l => crear('li', '', l)));
   $('cambios').showModal();
-  void api('/api/novedades', 'POST', {}).catch(() => {});
+  const vistas = () => void api('/api/novedades', 'POST', {}).catch(() => {});
+  if (sistema.escondida) $('cambios').addEventListener('close', vistas, { once: true });   // aún no hay nadie mirando
+  else vistas();
 }
 
 $('elegir').disabled = $('vigilar').disabled = true;

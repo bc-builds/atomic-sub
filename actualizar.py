@@ -175,7 +175,7 @@ def poner():
     return True
 
 
-def al_cerrar(reabrir_):
+def al_cerrar(reabrir_, escondida=False):
     """Lo último que hace la app: ponerse la versión nueva, si la hay, y abrirse otra vez si se lo han pedido."""
     n = lista()
     toca = n and not apagando() and (reabrir_ or not agotada(n))   # con el botón se intenta siempre
@@ -187,7 +187,7 @@ def al_cerrar(reabrir_):
     elif toca:
         try:
             apuntar(f"Instalando la versión {n} (intento {contar(n)})")   # sin poder contarlo no se lanza: insistiría siempre
-            subprocess.Popen([str(NUEVA / n / CLAVE), "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={DIARIO}", *(["/SILENT", "/REABRIR=1"] if reabrir_ else ["/VERYSILENT"])])
+            subprocess.Popen([str(NUEVA / n / CLAVE), "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={DIARIO}", *(["/VERYSILENT", "/REABRIR=2"] if reabrir_ and escondida else ["/SILENT", "/REABRIR=1"] if reabrir_ else ["/VERYSILENT"])])
         except OSError as e:
             apuntar(f"No se ha podido lanzar el instalador: {e!r}")
 
