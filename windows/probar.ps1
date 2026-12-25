@@ -90,7 +90,7 @@ try {
   $flac = "$env:TEMP\jfk.flac"
   Invoke-WebRequest https://raw.githubusercontent.com/SYSTRAN/faster-whisper/master/tests/data/jfk.flac -OutFile $flac -MaximumRetryCount 8 -RetryIntervalSec 20
   $a = Invoke-RestMethod "$url/api/subir?nombre=jfk.flac" -Method Post -Headers @{ 'X-Atomic' = 'sub' } -ContentType application/octet-stream -InFile $flac
-  Api trabajos @{ archivo = $a.id; pista = 0; idiomas = @('es'); calidad = 'rapida'; limpia = $true; nombres = 'Americanoz, Kennedy' } | Out-Null
+  Api trabajos @{ archivo = $a.id; pista = 0; idiomas = @('es'); calidad = 'rapida'; limpia = 'si'; nombres = 'Americanoz, Kennedy' } | Out-Null
   Esperar 'subtitula' 900 { @(Invoke-RestMethod "$url/api/trabajos")[0].estado -notin 'cola', 'marcha' }
   $t = @(Invoke-RestMethod "$url/api/trabajos")[0]
   if ($t.estado -ne 'listo') { throw "Trabajo: $($t.error)" }

@@ -130,6 +130,8 @@ def recuperar():
     try:
         for d in json.loads(COLA.read_text(encoding="utf-8")):
             t = {"dudas": [], "nombres": [], **{k: d[k] for k in GUARDA if k in d}, "fase": None, "porcentaje": None, "restante": None, "texto": None, "cancelar": False, "turno": ""}
+            if not isinstance(t.get("limpia"), str):   # de cuando era una casilla
+                t["limpia"] = "si" if t.get("limpia") else "auto"
             archivos[d["a"]["id"]] = d["a"]
             trabajos[t["id"]] = t
     except (OSError, ValueError, KeyError, TypeError) as e:
@@ -389,7 +391,7 @@ def crear():
         raise ErrorUsuario("Elige al menos un idioma para los subtítulos.")
     if sub is not None and not (a["subs"][sub]["idioma"] or habla):
         raise ErrorUsuario("Dime en qué idioma están los subtítulos que trae.")
-    t = {"id": uuid.uuid4().hex, "archivo": a["id"], "pista": pista, "sub": sub, "habla": habla, "idiomas": idiomas_, "calidad": d["calidad"], "limpia": bool(d.get("limpia")),
+    t = {"id": uuid.uuid4().hex, "archivo": a["id"], "pista": pista, "sub": sub, "habla": habla, "idiomas": idiomas_, "calidad": d["calidad"], "limpia": d["limpia"] if d.get("limpia") in ("si", "no") else "auto",
          "dentro": bool(d.get("dentro"))}
     t["caidas"] = 0
     if isinstance(d.get("nombres"), str):   # lo que hay en la casilla manda: también para quitar los que sobren

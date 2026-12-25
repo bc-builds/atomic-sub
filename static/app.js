@@ -111,7 +111,8 @@ function pintarFicha() {
     l.append(m, crear('span', '', texto));
     return l;
   };
-  const limpia = casillaDe('limpia', 'Hay mucha música o ruido: separar la voz', dicho.has('limpia'));
+  const comoLimpia = antes('limpia') ?? 'auto', limpia = grupo('Si la música o el ruido tapan las voces', ...[['auto', 'Lo decido yo'], ['si', 'Separar siempre'], ['no', 'No separar']].map(([v, n]) => opcion('radio', 'limpia', v, n, v === comoLimpia))), nota3 = crear('p', 'nota');
+  limpia.append(nota3);
   gc.append(nota);
   const dentro = casillaDe('dentro', 'Meterlos dentro de una copia del vídeo (.mkv)', dicho.has('calidad') ? dicho.has('dentro') : recuerdo('dentro', false));
   dentro.hidden = !tanda.some(a => a.video);
@@ -121,7 +122,7 @@ function pintarFicha() {
 
   const cambia = () => {
     const d = new FormData(form), c = sistema.calidades.find(x => x.id === d.get('calidad')), ids = d.getAll('idiomas');
-    let baja = (c.bajado ? 0 : c.bytes) + (d.has('limpia') && !sistema.voz.bajado ? sistema.voz.bytes : 0) + (sistema.faltaGrafica ? 1.2e9 : 0) + (sistema.traductor.bajado || !ids.some(i => i !== 'original') ? 0 : sistema.traductor.bytes);
+    let baja = (c.bajado ? 0 : c.bytes) + (d.get('limpia') === 'si' && !sistema.voz.bajado ? sistema.voz.bytes : 0) + (sistema.faltaGrafica ? 1.2e9 : 0) + (sistema.traductor.bajado || !ids.some(i => i !== 'original') ? 0 : sistema.traductor.bytes);
     const deSubs = d.get('fuente')?.startsWith('s'), pista = deSubs && uno ? uno.subs[+d.get('fuente').slice(1)] : null;
     const sinOir = deSubs && (uno || legibles.length === tanda.length);
     if (audio) audio.hidden = sinOir;
@@ -130,14 +131,17 @@ function pintarFicha() {
     lh.textContent = pista ? 'En qué idioma están' : 'En qué idioma hablan';
     habla.options[0].text = pista ? 'Elígelo' : 'Lo adivino yo';
     original.textContent = pista ? 'Tal cual' : 'El que hablen';
-    baja -= sinOir ? (c.bajado ? 0 : c.bytes) + (d.has('limpia') && !sistema.voz.bajado ? sistema.voz.bytes : 0) : 0;
+    baja -= sinOir ? (c.bajado ? 0 : c.bytes) + (d.get('limpia') === 'si' && !sistema.voz.bajado ? sistema.voz.bytes : 0) : 0;
     nota2.hidden = !sinOir;
     nota2.textContent = ['No hace falta escucharla: va mucho más rápido.', baja && ids.some(i => i !== 'original') && `La primera vez baja ${peso(baja)}.`].filter(Boolean).join(' ');
     nota.textContent = [
       { rapida: 'Para salir del paso: con acentos cerrados o mucho ruido se equivoca más.', buena: 'Casi tan fina como la mejor y mucho más rápida.', maxima: 'La que mejor oye, y la más lenta.' }[c.id],
-      d.has('limpia') && `La escucho dos veces, la segunda sin la música: ${sistema.grafica ? 'separarla va con el procesador y puede tardar media película' : 'tarda casi el triple'}.`,
       sistema.grafica ? 'Va con tu gráfica.' : 'Sin gráfica NVIDIA va con el procesador: tarda bastante más.',
       baja && `La primera vez baja ${peso(baja)}.`].filter(Boolean).join(' ');
+    nota3.textContent = {
+      auto: 'Los ratos que no oiga claros los repito sin la música. Si se oye todo bien, no tarda más.',
+      si: `La escucho entera dos veces, la segunda sin la música: ${sistema.grafica ? 'separarla va con el procesador y puede tardar media película' : 'tarda casi el triple'}.`,
+      no: 'La escucho una sola vez: más rápido, pero con música encima me equivoco más.' }[d.get('limpia')];
     dale.disabled = !ids.length || (pista && !pista.idioma && !habla.value);
   };
   form.onchange = cambia;
@@ -155,7 +159,7 @@ function pintarFicha() {
       const f = d.get('fuente'), suya = a.subs[a.sub]?.idioma;
       // en una tanda, «el que hablen» obliga a escuchar las que solo traigan otro idioma
       const sub = !f || f === 'oir' ? null : uno ? +f.slice(1) : idiomas.includes('original') && suya !== a.pistas[pista].idioma ? null : a.sub;
-      await fallar(api('/api/trabajos', 'POST', { archivo: a.id, pista, sub, habla: d.get('habla'), idiomas, calidad, dentro: d.has('dentro'), limpia: d.has('limpia') && !sinOir, nombres: sinOir ? undefined : nombresDe(a) }));
+      await fallar(api('/api/trabajos', 'POST', { archivo: a.id, pista, sub, habla: d.get('habla'), idiomas, calidad, dentro: d.has('dentro'), limpia: d.get('limpia'), nombres: sinOir ? undefined : nombresDe(a) }));
     }
     await mirar();
     $('trabajos').lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -197,7 +201,7 @@ function frase(t) {
   if (t.estado === 'cancelado') return 'Cancelado';
   if (t.estado === 'error') return t.error;
   if (t.estado === 'listo') return `Listo en ${dura(t.segundos)} / ${t.traia ? 'de los que traía en' : 'hablan en'} ${t.hablado.toLowerCase()} / ${t.hechos.map(h => h.endsWith('.mkv') ? 'copia .mkv' : h.split('.').slice(-2).join('.')).join(', ')} en «${t.carpeta}»`;
-  const que = { preparando: 'Preparando el sonido…', sacando: 'Sacando los subtítulos que trae…', grafica: 'Bajando lo de tu gráfica NVIDIA, solo esta vez', bajando: 'Bajando el modelo, solo esta vez', escuchando: 'Escuchando', separando: 'Separando la voz de la música', otravez: 'Escuchando sin la música', repasando: 'Repasando lo dudoso', nombres: 'Buscando los nombres', traduciendo: 'Traduciendo', guardando: 'Guardando…' }[t.fase] ?? 'Preparando…';
+  const que = { preparando: 'Preparando el sonido…', sacando: 'Sacando los subtítulos que trae…', grafica: 'Bajando lo de tu gráfica NVIDIA, solo esta vez', bajando: 'Bajando el modelo, solo esta vez', escuchando: 'Escuchando', limpiando: 'Oyéndola otra vez, sin la música', repasando: 'Repasando lo dudoso', nombres: 'Buscando los nombres', traduciendo: 'Traduciendo', guardando: 'Guardando…' }[t.fase] ?? 'Preparando…';
   return que + (t.restante ? ` / quedan ${dura(t.restante)}` : '');
 }
 function pintar(t) {

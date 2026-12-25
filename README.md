@@ -55,7 +55,7 @@ Con el repositorio clonado no se toca nada: ahí se actualiza con `git pull`.
 
 - Traduce frase a frase, sin ver la escena: a veces falla en el tú/usted, el género, los chistes y las frases hechas. Probado con diálogos de películas reales: ni dándole la frase anterior ni con un modelo que ve la escena entera (TranslateGemma 4B) salía mejor.
 - Con gente hablando a la vez, música encima o susurros se le escapan cosas. Las canciones, a ratos.
-- Si hay mucha música o ruido, marca «separar la voz»: la escucha también sin la música y se queda, rato a rato, con lo más seguro. Falla menos (en las pruebas, de 25 a 20 palabras de cada 100), pero tarda casi el triple y baja 67 MB. Separar va siempre con el procesador, también con gráfica: puede ser la mitad de lo que dura la película.
+- Los ratos que no oye claros los escucha otra vez con la voz separada de la música, y se queda con lo más seguro. Falla menos (en las pruebas, de 25 a 20 palabras de cada 100). La primera vez que le hace falta baja 67 MB. Separar va siempre con el procesador, también con gráfica. Se puede pedir para toda la película o quitarlo.
 - Lo que no ha oído claro lo escucha otra vez; si sigue dudando te lo dice en «Dudas»: ahí oyes el trozo, lo corriges y se guarda en el archivo. Lo que casi seguro es inventado no lo pone.
 - Los nombres propios los oye mal: escríbelos en «Nombres que salen». Se los guarda para toda la serie, y se apunta los que corrijas en «Dudas», igual que tus traducciones. Todo en `aprendido.json`, en tu ordenador.
 - Si adivina mal el idioma, díselo en «En qué idioma hablan».

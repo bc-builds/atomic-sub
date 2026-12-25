@@ -110,6 +110,30 @@ class Pruebas(unittest.TestCase):
         self.assertEqual(s.pulir("Tu viens ?", "fr", "X"), "Tu viens ?")
         self.assertEqual(s.pulir("vale", "es", "ok"), "vale")
 
+    def test_recolocar(self):
+        tramo = [Palabra(10, 10.9, " The"), Palabra(14, 14.4, " Arabs"), Palabra(14.4, 15, " also")]
+        bien = s.recolocar(tramo, 9.9)
+        self.assertEqual([(p.ini, p.fin) for p in bien], [(13.5, 14), (14, 14.4), (14.4, 15)])
+        self.assertEqual(s.recolocar(tramo, 8), tramo)        # con aire antes, está donde toca
+        self.assertEqual(s.recolocar(tramo, None), tramo)
+        for queda in (" Yes.", " However,"):                  # dicha y luego un silencio de verdad
+            t = [Palabra(10, 10.9, queda), *tramo[1:]]
+            self.assertEqual(s.recolocar(t, 9.9), t)
+        dos = s.recolocar([Palabra(10, 10.2, "だ"), Palabra(10.2, 10.5, "って"), *tramo[1:]], 9.9)
+        self.assertEqual([(p.ini, p.fin) for p in dos[:2]], [(13.5, 13.7), (13.7, 14)])
+
+    def test_ratos_flojos(self):
+        ps = [Palabra(i * .5 + i // 10, i * .5 + i // 10 + .4, " x", .9) for i in range(1000)]   # 10 min, con un respiro cada 10 palabras
+        self.assertEqual(s.ratos_flojos(ps, 600), [])
+        todo = s.ratos_flojos(ps, 600, True)
+        self.assertEqual((todo[0][0], todo[-1][1]), (0, 600))
+        for p in ps[400:420]:
+            p.seg = .3
+        (a, b), = s.ratos_flojos(ps, 600)
+        self.assertTrue(a < ps[400].ini and b > ps[419].fin and 60 < b - a < 260)
+        self.assertFalse(any(p.ini < x < p.fin for p in ps for x in (a, b)))   # nunca parte una palabra
+        self.assertEqual(s.ratos_flojos([], 50, True), [(0, 50)])
+
     def test_la_mejor(self):
         def dicho(texto, ini, seg):
             return [Palabra(p.ini, p.fin, p.texto, seg) for p in palabras(texto, ini)]

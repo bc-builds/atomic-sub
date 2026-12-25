@@ -91,6 +91,25 @@ def pulir(texto, idioma, origen=""):
     return texto
 
 
+def ratos_flojos(palabras, dura, todos=False, rato=120):
+    """[(ini, fin)] de lo que conviene escuchar otra vez, cortando en silencios. Medido: con un 3 % de palabras muy dudosas
+    ya mejora siempre; con menos, nunca."""
+    cortes, huecos = [0.0], sorted({(b.ini - a.fin, (a.fin + b.ini) / 2) for a, b in zip(palabras, palabras[1:]) if b.ini - a.fin > .3}, reverse=True)
+    while dura - cortes[-1] > rato * 1.5:
+        ideal = cortes[-1] + rato
+        cortes.append(round(next((m for _, m in huecos if abs(m - ideal) < rato / 3), ideal), 2))
+    salen = []
+    for a, b in zip(cortes, [*cortes[1:], round(max(dura, palabras[-1].fin if palabras else 0), 2)]):
+        segs = [p.seg for p in palabras if a <= (p.ini + p.fin) / 2 < b]
+        mal = sum(s < .5 for s in segs)
+        if todos or (mal >= 2 and mal >= len(segs) * .03):
+            if salen and salen[-1][1] == a and b - salen[-1][0] <= 600:
+                salen[-1] = salen[-1][0], b
+            else:
+                salen.append((a, b))
+    return salen
+
+
 def la_mejor(una, otra, ventaja=.5):
     """De dos escuchas de lo mismo, en cada rato la más segura. En la duda, la primera."""
     ratos, salen = [], []
@@ -139,6 +158,23 @@ def _mejor_corte(ps):
         if n > nota:
             mejor, nota = i, n
     return mejor
+
+
+def recolocar(tramo, antes):
+    """Al quitar los silencios para escuchar, a veces la primera palabra de una frase se queda al otro lado del silencio, pegada a la frase de
+    antes. Se nota: abre tramo, no hay respiro con lo anterior (que acaba en «antes») y el hueco viene justo detrás. Se lleva con las suyas."""
+    for k in (1, 2):
+        if antes is None or len(tramo) <= k or tramo[0].ini - antes > .5 or (k == 2 and not ANCHO.search(unir(tramo[:2]))):   # en japonés y chino van a trocitos
+            break
+        hueco = tramo[k].ini - tramo[k - 1].fin
+        if hueco > .7 and not FIN.search(tramo[k - 1].texto) and not COMA.search(tramo[k - 1].texto):
+            fin, salen = tramo[k].ini, []
+            for p in reversed(tramo[:k]):
+                ini = max(fin - min(p.fin - p.ini, .5), antes)
+                salen.insert(0, Palabra(round(ini, 2), round(fin, 2), p.texto, p.seg))
+                fin = ini
+            return salen + tramo[k:]
+    return tramo
 
 
 def frases(palabras):

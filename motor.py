@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import time
+import traceback
 import wave
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -94,10 +95,11 @@ def foto(ruta, duracion, destino):
     return r.returncode == 0 and Path(destino).is_file()
 
 
-def _tuberia(ruta, pista, filtro, canales, ritmo, seguir):
+def _tuberia(ruta, pista, filtro, canales, ritmo, seguir, desde=0, dura=None):
     """El sonido de esa pista, a trozos, según lo va sacando ffmpeg."""
-    p = subprocess.Popen([FFMPEG, "-v", "error", "-i", str(ruta), "-map", f"0:a:{pista}", *filtro,
-                          "-ac", str(canales), "-ar", str(ritmo), "-f", "s16le", "-"],
+    p = subprocess.Popen([FFMPEG, "-v", "error", *(["-ss", f"{desde:.2f}"] if desde else []), "-i", str(ruta), "-map", f"0:a:{pista}",
+                          # si el sonido empieza más tarde que la imagen o tiene cortes, silencio: si no, los subtítulos irían adelantados
+                          "-af", ",".join([*filtro, "aresample=async=1:first_pts=0"]), *(["-t", f"{dura:.2f}"] if dura else []), "-ac", str(canales), "-ar", str(ritmo), "-f", "s16le", "-"],
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=SIN_VENTANA)
     try:
         while trozo := p.stdout.read(1 << 20):
@@ -112,29 +114,27 @@ def _tuberia(ruta, pista, filtro, canales, ritmo, seguir):
 
 def sacar_audio(ruta, pista, canales, seguir):
     """El audio de esa pista en mono a 16 kHz. En 5.1 y 7.1 las voces van en el canal central: se le da prioridad."""
-    def con(filtro):
+    def con(*filtro):
         todo = bytearray()
         for trozo in _tuberia(ruta, pista, filtro, 1, RITMO, seguir):
             todo += trozo
         return np.frombuffer(bytes(todo), np.int16).astype(np.float32) / 32768
-    audio = con(["-af", "pan=mono|c0=0.6*FC+0.2*FL+0.2*FR"]) if canales >= 6 else np.empty(0)
+    audio = con("pan=mono|c0=0.6*FC+0.2*FL+0.2*FR") if canales >= 6 else np.empty(0)
     if not len(audio):   # distribución rara de canales, o estéreo de toda la vida
-        audio = con([])
+        audio = con()
     if len(audio) < RITMO // 2:
         raise ErrorUsuario("No he podido sacar el sonido de este archivo. Puede que esté dañado.")
     pico = float(np.abs(audio).max())
     return audio / pico * .95 if 0 < pico < .5 else audio   # muy bajito: se sube
 
 
-def sacar_voz(ruta, pista, canales, dura, avisar, seguir):
-    """Como sacar_audio, pero solo la voz: sin la música ni el ruido. Lee, separa y tira según va, que en estéreo una peli son gigas."""
-    carpeta = modelos.traer("voz", lambda p: avisar("bajando", p, None), seguir)
-    avisar("separando", 0, None)
+def sacar_voz(ruta, pista, canales, carpeta, ini, dura, avisar, seguir):
+    """Como sacar_audio, pero solo la voz de ese rato: sin la música ni el ruido. Lee, separa y tira según va, que en estéreo una peli son gigas."""
     separa = voz.Separador(carpeta / modelos.MODELOS["voz"][2][0], HILOS)
     a_ritmo = av.AudioResampler("flt", "mono", RITMO)
 
-    def con(filtro):
-        viene, junto, hecho, salen = _tuberia(ruta, pista, filtro, 2, voz.RITMO, seguir), bytearray(), 0, []
+    def con(*filtro):
+        viene, junto, hecho, salen = _tuberia(ruta, pista, filtro, 2, voz.RITMO, seguir, ini, dura), bytearray(), 0, []
 
         def leer(n):
             while len(junto) < n * 4 and (t := next(viene, None)):
@@ -149,12 +149,12 @@ def sacar_voz(ruta, pista, canales, dura, avisar, seguir):
                 f.sample_rate = voz.RITMO
                 salen += [g.to_ndarray().ravel() for g in a_ritmo.resample(f)]
                 hecho += x.shape[1]
-                avisar("separando", min(100 * hecho / voz.RITMO / max(dura, 1), 100), None)
+                avisar(min(hecho / voz.RITMO / max(dura, 1), 1))
         finally:   # si se cancela, que no se quede ffmpeg esperando
             viene.close()
         return salen
-    salen = con(["-af", "pan=stereo|c0=0.6*FC+0.4*FL|c1=0.6*FC+0.4*FR"]) if canales >= 6 else []
-    salen = salen or con([])
+    salen = con("pan=stereo|c0=0.6*FC+0.4*FL|c1=0.6*FC+0.4*FR") if canales >= 6 else []
+    salen = salen or con()
     audio = np.concatenate([*salen, *(g.to_ndarray().ravel() for g in a_ritmo.resample(None))]) if salen else np.empty(0, np.float32)
     pico = float(np.abs(audio).max()) if len(audio) else 0
     return audio / pico * .95 if 0 < pico < .5 else audio
@@ -273,7 +273,7 @@ def _cargar(crear, probar):
 
 def _clave(ruta, pista, habla, calidad):
     s = os.stat(ruta)
-    return hashlib.sha256(f"{Path(ruta).resolve()}|{s.st_size}|{s.st_mtime_ns}|{pista}|{habla}|{calidad}|2".encode()).hexdigest()[:32]
+    return hashlib.sha256(f"{Path(ruta).resolve()}|{s.st_size}|{s.st_mtime_ns}|{pista}|{habla}|{calidad}|3".encode()).hexdigest()[:32]
 
 
 # Medido con frases reales y ruido encima: por debajo de .5 casi todas están mal; de .5 a .7, una de cada cuatro; por encima de .8, ninguna
@@ -321,36 +321,76 @@ def repasar(m, audio, idioma, palabras, avisar, seguir):
 apuntar_ya = None   # mientras escucha: deja apuntado por dónde va, para cuando hay que cerrar sin esperar
 
 
-def escuchar(ruta, pista, canales, habla, calidad, avisar, seguir, nombres=(), limpia=False):
-    """(idioma, frases). avisar(fase, porcentaje, texto) cuenta cómo va. «nombres»: los propios que se sabe que salen. «limpia»: también sin la música."""
+def escuchar(ruta, pista, canales, habla, calidad, avisar, seguir, nombres=(), limpia="no"):
+    """(idioma, frases). avisar(fase, porcentaje, texto) cuenta cómo va. «nombres»: los propios que se sabe que salen. «limpia»: si se separa la voz de la música, «si», «no» o «auto», donde haga falta."""
     cargado = []
-    idioma, frases = (_dos_veces if limpia else _escuchar)(ruta, pista, canales, habla, calidad, avisar, seguir, cargado)
+    try:
+        idioma, frases = _escuchar(ruta, pista, canales, habla, calidad, avisar, seguir, cargado)
+    except NadieHabla:
+        if limpia == "no":
+            raise
+        idioma, frases = habla, []
+    if limpia != "no":
+        try:
+            idioma, frases = _sin_musica(ruta, pista, canales, habla, calidad, limpia == "si", idioma, frases, avisar, seguir, cargado)
+        except Cancelado:
+            raise
+        except Exception as e:   # sin conexión, sin memoria…: en automático es un extra, y lo ya escuchado vale
+            if limpia == "si" or not frases:
+                raise
+            traceback.print_exception(e)
+    if not frases:
+        raise NadieHabla("No oigo a nadie hablar en ese audio.")
     if not nombres or not any(_suenan(f, nombres) for f in frases):
         return idioma, frases
-    if not cargado:   # ya se había escuchado otro día
+    if len(cargado) < 2:   # ya se había escuchado otro día, o se ha quitado de la memoria
         carpeta = modelos.traer(calidad, lambda p: avisar("bajando", p, None), seguir)
         avisar("preparando", None, None)
         preparar_grafica(avisar, seguir)
-        cargado[:] = _cargar_oido(carpeta), sacar_audio(ruta, pista, canales, seguir)
+        cargado[:] = cargado[0] if cargado else _cargar_oido(carpeta), sacar_audio(ruta, pista, canales, seguir)
     return idioma, oir_nombres(*cargado, idioma, frases, nombres, avisar, seguir)
 
 
-def _dos_veces(ruta, pista, canales, habla, calidad, avisar, seguir, cargado):
-    """La escucha tal cual y otra con la voz separada, y de cada rato la que esté más segura. Medido con música de verdad encima:
-    de 25 fallos por cada 100 palabras a 20. Solo la voz separada falla más donde no hay música, y separar solo lo dudoso no sirve."""
-    idioma, una, otra = habla, [], []
-    try:
-        idioma, una = _escuchar(ruta, pista, canales, habla, calidad, avisar, seguir, cargado)
-    except NadieHabla:
-        pass
-    del cargado[1:]   # el audio de antes, fuera de la memoria
-    try:
-        idioma, otra = _escuchar(ruta, pista, canales, idioma, calidad, lambda fase, *x: avisar({"escuchando": "otravez"}.get(fase, fase), *x), seguir, cargado, True)
-    except NadieHabla:
-        if not una:
-            raise
-    juntas = subtitulos.la_mejor([p for f in una for p in f], [p for f in otra for p in f])
-    return idioma, [f for f in subtitulos.frases(juntas) if subtitulos.seguridad(f) >= INVENTADO]
+def _sin_musica(ruta, pista, canales, habla, calidad, siempre, idioma, frases, avisar, seguir, cargado):
+    """Los ratos que no se han oído claros («siempre»: todos) se escuchan otra vez con la voz separada, y de cada cosa se queda la escucha más
+    segura. Medido con música de verdad encima: de 25 fallos por cada 100 palabras a 20. Donde se oía bien no cambia nada: por eso no se toca."""
+    palabras = [p for f in frases for p in f]
+    dura = mirar(ruta)["duracion"] or (palabras[-1].fin + 30 if palabras else 0)
+    ratos = subtitulos.ratos_flojos(palabras, dura, siempre or not palabras)
+    total, hecho = sum(b - a for a, b in ratos), 0
+    for a, b in ratos:
+        seguir()
+        pct = lambda parte: avisar("limpiando", 100 * (hecho + (b - a) * parte) / total, None)
+        pct(0)
+        guardado = OIDOS / (_clave(ruta, pista, habla, f"{calidad}|voz|{a:.2f}|{b:.2f}") + ".json")   # si se corta, no se repite
+        try:
+            d = json.loads(guardado.read_text(encoding="utf-8"))
+            suyo, otra = d["idioma"], [Palabra(*p) for p in d["palabras"]]
+        except (OSError, ValueError, KeyError, TypeError):
+            carpeta = modelos.traer("voz", lambda p: avisar("bajando", p, None), seguir)
+            oido = modelos.traer(calidad, lambda p: avisar("bajando", p, None), seguir)
+            del cargado[1:]   # el audio entero, fuera de la memoria
+            audio = sacar_voz(ruta, pista, canales, carpeta, a, b - a, lambda p: pct(p * .6), seguir)
+            if not cargado:
+                preparar_grafica(avisar, seguir)
+                cargado.append(_cargar_oido(oido))
+            suyo, otra = idioma, []
+            if len(audio) > RITMO // 2:
+                trozos, info = _transcribir(cargado[0], audio, idioma)
+                suyo = info.language
+                for t in trozos:
+                    seguir()
+                    otra += _palabras(t, 0, otra)
+                    pct(.6 + .3 * min(float(t.end) / (b - a), 1))
+                otra = repasar(cargado[0], audio, suyo, otra, lambda _, p, __: pct(.9 + p / 1000), seguir) if otra else otra
+            otra = [Palabra(round(p.ini + a, 2), round(p.fin + a, 2), p.texto, p.seg) for p in otra]
+            guardado.write_text(json.dumps({"idioma": suyo, "palabras": [[p.ini, p.fin, p.texto, p.seg] for p in otra]}, ensure_ascii=False), encoding="utf-8")
+        hecho += b - a
+        if otra:
+            idioma = idioma or suyo
+            dentro = lambda p: a <= (p.ini + p.fin) / 2 < b
+            palabras = sorted([p for p in palabras if not dentro(p)] + subtitulos.la_mejor([p for p in palabras if dentro(p)], otra), key=lambda p: p.ini)
+    return idioma, [f for f in subtitulos.frases(palabras) if subtitulos.seguridad(f) >= INVENTADO] if ratos else frases
 
 
 def _suenan(frase, nombres):
@@ -402,9 +442,28 @@ def _cargar_oido(carpeta):
                    lambda m: m.detect_language(np.zeros(RITMO, np.float32)))
 
 
-def _escuchar(ruta, pista, canales, habla, calidad, avisar, seguir, cargado, limpia=False):
+def _transcribir(m, audio, idioma):
+    return m.transcribe(
+        audio, language=idioma, beam_size=5, word_timestamps=True,
+        vad_filter=True, vad_parameters={"min_silence_duration_ms": 700},
+        # sin arrastrar el texto anterior: en películas evita que se quede repitiendo la misma frase
+        condition_on_previous_text=False, hallucination_silence_threshold=2,
+        # el principio suele ser música y logos: para saber el idioma se escuchan varios trozos con voz
+        language_detection_segments=8, language_detection_threshold=.8)
+
+
+def _palabras(t, desde, antes):
+    tramo = []
+    for p in t.words or []:
+        if p.word.strip():
+            ini, fin = desde + float(p.start), desde + float(p.end)
+            tramo.append(Palabra(round(ini, 2), round(min(fin, ini + 2), 2), p.word, round(float(p.probability), 2)))
+    return subtitulos.recolocar(tramo, antes[-1].fin if antes else None)
+
+
+def _escuchar(ruta, pista, canales, habla, calidad, avisar, seguir, cargado):
     global apuntar_ya
-    guardado = OIDOS / (_clave(ruta, pista, habla, calidad + "|voz" * limpia) + ".json")
+    guardado = OIDOS / (_clave(ruta, pista, habla, calidad) + ".json")
     try:
         d = json.loads(guardado.read_text(encoding="utf-8"))
         return d["idioma"], [[Palabra(*p) for p in f] for f in d["frases"]]
@@ -420,21 +479,12 @@ def _escuchar(ruta, pista, canales, habla, calidad, avisar, seguir, cargado, lim
     carpeta = modelos.traer(calidad, lambda p: avisar("bajando", p, None), seguir)
     avisar("preparando", None, None)
     audio = sacar_audio(ruta, pista, canales, seguir)
-    if limpia:
-        audio = sacar_voz(ruta, pista, canales, len(audio) / RITMO, avisar, seguir)
-        avisar("preparando", None, None)
     seguir()
 
-    m = cargado[0] if cargado else _cargar_oido(carpeta)
+    m = _cargar_oido(carpeta)
     seguir()
     dura, hasta, visto = len(audio) / RITMO, desde, time.monotonic()
-    trozos, info = ((), None) if idioma and dura - desde < .5 else m.transcribe(
-        audio[int(desde * RITMO):], language=idioma, beam_size=5, word_timestamps=True,
-        vad_filter=True, vad_parameters={"min_silence_duration_ms": 700},
-        # sin arrastrar el texto anterior: en películas evita que se quede repitiendo la misma frase
-        condition_on_previous_text=False, hallucination_silence_threshold=2,
-        # el principio suele ser música y logos: para saber el idioma se escuchan varios trozos con voz
-        language_detection_segments=8, language_detection_threshold=.8)
+    trozos, info = ((), None) if idioma and dura - desde < .5 else _transcribir(m, audio[int(desde * RITMO):], idioma)
     OIDOS.mkdir(parents=True, exist_ok=True)
 
     def apuntar():
@@ -451,10 +501,7 @@ def _escuchar(ruta, pista, canales, habla, calidad, avisar, seguir, cargado, lim
     try:
         for t in trozos:
             seguir()
-            for p in t.words or []:
-                if p.word.strip():
-                    ini, fin = desde + float(p.start), desde + float(p.end)
-                    palabras.append(Palabra(round(ini, 2), round(min(fin, ini + 2), 2), p.word, round(float(p.probability), 2)))
+            palabras += _palabras(t, desde, palabras)
             hasta = desde + float(t.end)
             avisar("escuchando", min(100 * hasta / dura, 100), t.text.strip())
             if time.monotonic() - visto > 5:
@@ -655,7 +702,7 @@ def subtitular(ruta, a, t, carpeta, avisar, seguir):
         hablado, listas, dudosas = trae
     else:
         # si los que traía no valen, el idioma que se dijo era el de ellos, no el del audio
-        hablado, frases = escuchar(ruta, t["pista"], a["pistas"][t["pista"]]["canales"], t["habla"] if t["sub"] is None else None, t["calidad"], avisar, seguir, t.get("nombres") or (), t.get("limpia", False))
+        hablado, frases = escuchar(ruta, t["pista"], a["pistas"][t["pista"]]["canales"], t["habla"] if t["sub"] is None else None, t["calidad"], avisar, seguir, t.get("nombres") or (), t.get("limpia", "no"))
         gc.collect()   # el oído, fuera de la memoria antes de traer al traductor
         faltan = [i for i in dict.fromkeys(idiomas_) if i not in ("original", hablado)]
         hechas, malas = traducir(frases, hablado, faltan, avisar, seguir) if faltan else ({}, [])
