@@ -337,7 +337,7 @@ def escuchar(ruta, pista, canales, habla, calidad, avisar, seguir, nombres=(), l
 
 def _dos_veces(ruta, pista, canales, habla, calidad, avisar, seguir, cargado):
     """La escucha tal cual y otra con la voz separada, y de cada rato la que esté más segura. Medido con música de verdad encima:
-    de 25 fallos por cada 100 palabras a 19. Solo la voz separada falla más donde no hay música, y separar solo lo dudoso no sirve."""
+    de 25 fallos por cada 100 palabras a 20. Solo la voz separada falla más donde no hay música, y separar solo lo dudoso no sirve."""
     idioma, una, otra = habla, [], []
     try:
         idioma, una = _escuchar(ruta, pista, canales, habla, calidad, avisar, seguir, cargado)
